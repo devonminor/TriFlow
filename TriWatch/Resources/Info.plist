@@ -8,7 +8,11 @@
 	<string>TriFlow Watch reads live optical heart rate to compare against your Polar H10 chest strap while riding.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>TriFlow Watch runs an active indoor cycling sensor session for live optical heart rate streaming.</string>
-	<key>UIBackgroundModes</key>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>WKApplication</key>
+	<true/>
+	<key>WKBackgroundModes</key>
 	<array>
 		<string>workout-processing</string>
 	</array>

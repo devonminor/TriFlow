@@ -75,7 +75,7 @@ targets:
         WKCompanionAppBundleIdentifier: com.devonminor.triflow
         NSHealthShareUsageDescription: "TriFlow Watch reads live optical heart rate to compare against your Polar H10 chest strap while riding."
         NSHealthUpdateUsageDescription: "TriFlow Watch runs an active indoor cycling sensor session for live optical heart rate streaming."
-        UIBackgroundModes:
+        WKBackgroundModes:
           - workout-processing
     entitlements:
       path: TriWatch/Resources/TriFlowWatch.entitlements
