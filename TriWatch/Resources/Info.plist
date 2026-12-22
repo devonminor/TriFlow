@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>TriFlow</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>TriFlow Watch reads live optical heart rate to compare against your Polar H10 chest strap while riding.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>TriFlow Watch runs an active indoor cycling sensor session for live optical heart rate streaming.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>workout-processing</string>
+	</array>
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>com.triflow.app</string>
+</dict>
+</plist>

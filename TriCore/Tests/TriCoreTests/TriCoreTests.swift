@@ -1,0 +1,162 @@
+import XCTest
+@testable import TriCore
+
+final class TriCoreTests: XCTestCase {
+
+    // MARK: - FTMS Codec Tests
+
+    func testFTMSEncodeSetTargetPower180W() {
+        let data = FTMSCodec.encodeSetTargetPower(watts: 180)
+        // OpCode 0x05 + sint16 little-endian 180 (0x00B4 -> 0xB4, 0x00)
+        XCTAssertEqual([UInt8](data), [0x05, 0xB4, 0x00])
+    }
+
+    func testFTMSEncodeSimulationClampsToKickrCore2Limits() {
+        let climb = FTMSCodec.encodeIndoorBikeSimulation(windSpeedMPS: 0, gradePercent: 22.0)
+        // Clamped to +16.00% -> 1600 -> 0x0640 -> [0x40, 0x06]
+        let bytes = [UInt8](climb)
+        XCTAssertEqual(bytes.count, 7)
+        XCTAssertEqual(bytes[0], 0x11)
+        XCTAssertEqual(bytes[3], 0x40)
+        XCTAssertEqual(bytes[4], 0x06)
+    }
+
+    func testFTMSDecodeIndoorBikeData() {
+        // Flags: bit 0 = 0 (speed present), bit 2 = 1 (cadence), bit 6 = 1 (power) -> 0x0044
+        // Speed: 30.00 km/h -> 3000 -> 0x0BB8 -> [0xB8, 0x0B]
+        // Cadence: 90.0 rpm -> 180 -> 0x00B4 -> [0xB4, 0x00]
+        // Power: 180 W -> 0x00B4 -> [0xB4, 0x00]
+        let packet = Data([0x44, 0x00, 0xB8, 0x0B, 0xB4, 0x00, 0xB4, 0x00])
+        let decoded = FTMSCodec.decodeIndoorBikeData(packet)
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.instantaneousPowerWatts, 180)
+        XCTAssertEqual(decoded?.instantaneousCadenceRPM ?? 0, 90.0, accuracy: 0.01)
+        XCTAssertEqual((decoded?.instantaneousSpeedMPS ?? 0) * 3.6, 30.0, accuracy: 0.05)
+    }
+
+    // MARK: - Polar H10 Heart Rate + RR Tests
+
+    func testPolarH10HeartRateAndRRDecode() {
+        // Flags: 0x10 (8-bit HR + RR present), HR = 152 bpm, RR = 405 (~395.5 ms) & 410 (~400.4 ms)
+        let rr1: UInt16 = 405
+        let rr2: UInt16 = 410
+        let packet = Data([
+            0x10, 152,
+            UInt8(rr1 & 0xFF), UInt8(rr1 >> 8),
+            UInt8(rr2 & 0xFF), UInt8(rr2 >> 8)
+        ])
+        let decoded = HeartRateCodec.decode(packet)
+        XCTAssertEqual(decoded?.bpm, 152)
+        XCTAssertEqual(decoded?.rrIntervalsMs.count, 2)
+        let rmssd = HeartRateCodec.computeRMSSD(rrIntervalsMs: decoded?.rrIntervalsMs ?? [])
+        XCTAssertNotNil(rmssd)
+    }
+
+    // MARK: - Virtual Shifting Physics Tests
+
+    func testVirtualShiftingGearProgressionAndClimbPower() {
+        let config = VirtualShiftingConfig()
+        let g1 = VirtualShiftingEngine.gearRatio(for: 1, config: config)
+        let g24 = VirtualShiftingEngine.gearRatio(for: 24, config: config)
+        XCTAssertEqual(g1, config.minGearRatio, accuracy: 0.001)
+        XCTAssertEqual(g24, config.maxGearRatio, accuracy: 0.001)
+
+        let flatWatts = VirtualShiftingEngine.targetWattsForVirtualGear(
+            cadenceRPM: 88, gear: 12, gradePercent: 0.0, riderMassKg: 77, bikeMassKg: 8.5, config: config
+        )
+        let climbWatts = VirtualShiftingEngine.targetWattsForVirtualGear(
+            cadenceRPM: 88, gear: 12, gradePercent: 6.0, riderMassKg: 77, bikeMassKg: 8.5, config: config
+        )
+        let easierGearClimbWatts = VirtualShiftingEngine.targetWattsForVirtualGear(
+            cadenceRPM: 88, gear: 5, gradePercent: 6.0, riderMassKg: 77, bikeMassKg: 8.5, config: config
+        )
+        XCTAssertGreaterThan(climbWatts, flatWatts)
+        XCTAssertLessThan(easierGearClimbWatts, climbWatts)
+    }
+
+    // MARK: - OpenBikeControl Tests
+
+    func testOpenBikeControlContextAwareDecoding() {
+        // Multi-action press: Shift Up (0x01) + Increase Difficulty (0x30)
+        let packet = Data([0x01, 0x01, 0x01, 0x30, 0x01])
+        XCTAssertEqual(OpenBikeControlCodec.decodeButtonState(packet, isERGMode: false), [.shiftUp])
+        XCTAssertEqual(OpenBikeControlCodec.decodeButtonState(packet, isERGMode: true), [.increaseIntensity])
+    }
+
+    // MARK: - ZWO Parser Round-Trip Tests
+
+    func testZWOParseAndExport() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <workout_file>
+          <author>Coach</author>
+          <name>Tri Sweet Spot</name>
+          <description>2x10 sweet spot</description>
+          <workout>
+            <Warmup Duration="300" PowerLow="0.50" PowerHigh="0.75"/>
+            <IntervalsT Repeat="2" OnDuration="600" OffDuration="180" OnPower="0.90" OffPower="0.55" Cadence="90"/>
+            <Cooldown Duration="300" PowerLow="0.65" PowerHigh="0.45"/>
+          </workout>
+        </workout_file>
+        """
+        let workout = try ZWOParser.parse(xmlString: xml)
+        XCTAssertEqual(workout.title, "Tri Sweet Spot")
+        XCTAssertEqual(workout.steps.count, 6) // warmup + 2*(on+off) + cooldown
+        XCTAssertEqual(workout.totalDurationSeconds, 2160)
+
+        let exported = ZWOParser.exportXML(workout: workout, ftpWatts: 220)
+        XCTAssertTrue(exported.contains("<name>Tri Sweet Spot</name>"))
+    }
+
+    // MARK: - FIT 2.0 Encoder & CRC-16 Tests
+
+    func testFITEncoderHeaderAndCRC() {
+        let now = Date()
+        let samples = (0..<10).map { i in
+            RideSample(
+                elapsedSeconds: Double(i),
+                timestamp: now.addingTimeInterval(Double(i)),
+                powerWatts: 180,
+                targetPowerWatts: 180,
+                cadenceRPM: 88,
+                speedMetersPerSecond: 9.2,
+                distanceMeters: Double(i) * 9.2,
+                altitudeMeters: 42.0,
+                gradePercent: 1.2,
+                chestHeartRateBPM: 148,
+                watchHeartRateBPM: 146,
+                latitude: 37.827,
+                longitude: -122.499
+            )
+        }
+        let stats = RideSummaryStats.compute(from: samples, ftpWatts: 220)
+        let ride = RideRecord(
+            title: "Test 180W ERG",
+            startDate: now,
+            endDate: now.addingTimeInterval(10),
+            worldMode: .virtual3D,
+            stats: stats,
+            effortScore: 6,
+            samples: samples
+        )
+
+        let fitData = FITEncoder.encode(ride: ride)
+        XCTAssertGreaterThan(fitData.count, 60)
+        XCTAssertEqual(fitData[0], 14) // 14-byte FIT header
+        XCTAssertEqual(String(data: fitData.subdata(in: 8..<12), encoding: .ascii), ".FIT")
+
+        // Verify trailing 2-byte CRC-16 matches computed CRC of file body+header
+        let payloadWithoutCRC = fitData.prefix(fitData.count - 2)
+        let expectedCRC = FITEncoder.crc16(payloadWithoutCRC)
+        let actualCRC = UInt16(fitData[fitData.count - 2]) | (UInt16(fitData[fitData.count - 1]) << 8)
+        XCTAssertEqual(actualCRC, expectedCRC)
+    }
+
+    // MARK: - Imperial Default Units Test
+
+    func testImperialDefaults() {
+        let settings = AthleteSettings()
+        XCTAssertEqual(settings.unitSystem, .imperial)
+        XCTAssertEqual(settings.unitSystem.formatDistance(meters: 1609.344), 1.0, accuracy: 0.001)
+    }
+}

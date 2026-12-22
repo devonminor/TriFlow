@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>TriFlow</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.triflow.strava</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>triflow</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>TriFlow connects via Bluetooth to your Wahoo KICKR CORE II trainer, Polar H10 heart rate strap, and virtual shifting controllers.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>TriFlow reads your heart rate, sleep, and workout history from Apple Health to personalize training.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>TriFlow saves your indoor cycling workouts, power, cadence, heart rate, and Apple Fitness Exertion Level (1–10) to Apple Health.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+</dict>
+</plist>

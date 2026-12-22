@@ -1,0 +1,77 @@
+name: TriFlow
+options:
+  bundleIdPrefix: com.triflow
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+    watchOS: "11.0"
+  xcodeVersion: "16.0"
+
+packages:
+  TriCore:
+    path: TriCore
+
+targets:
+  TriFlow:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: TriApp/Sources
+    info:
+      path: TriApp/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: TriFlow
+        CFBundleURLTypes:
+          - CFBundleURLName: com.triflow.strava
+            CFBundleURLSchemes:
+              - triflow
+        NSBluetoothAlwaysUsageDescription: "TriFlow connects via Bluetooth to your Wahoo KICKR CORE II trainer, Polar H10 heart rate strap, and virtual shifting controllers."
+        NSHealthShareUsageDescription: "TriFlow reads your heart rate, sleep, and workout history from Apple Health to personalize training."
+        NSHealthUpdateUsageDescription: "TriFlow saves your indoor cycling workouts, power, cadence, heart rate, and Apple Fitness Exertion Level (1–10) to Apple Health."
+        UIBackgroundModes:
+          - bluetooth-central
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.triflow.app
+        SWIFT_VERSION: "5.10"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": TriApp/Resources/TriFlow.iOS.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": TriApp/Resources/TriFlow.iOS.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": TriApp/Resources/TriFlow.macOS.entitlements
+        # Set your Apple Developer Team ID below or select it in Xcode Signing & Capabilities:
+        # DEVELOPMENT_TEAM: YOUR_TEAM_ID
+    dependencies:
+      - package: TriCore
+      - target: TriFlowWatch
+        platformFilter: iOS
+
+  TriFlowWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: TriWatch/Sources
+    info:
+      path: TriWatch/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: TriFlow
+        WKCompanionAppBundleIdentifier: com.triflow.app
+        NSHealthShareUsageDescription: "TriFlow Watch reads live optical heart rate to compare against your Polar H10 chest strap while riding."
+        NSHealthUpdateUsageDescription: "TriFlow Watch runs an active indoor cycling sensor session for live optical heart rate streaming."
+        UIBackgroundModes:
+          - workout-processing
+    entitlements:
+      path: TriWatch/Resources/TriFlowWatch.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.triflow.app.watchkitapp
+        SWIFT_VERSION: "5.10"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - package: TriCore

@@ -1,0 +1,75 @@
+import SwiftUI
+import TriCore
+
+/// Adaptive multiplatform root navigation: TabView on iPhone, NavigationSplitView sidebar on Mac/iPad.
+public struct MainNavigationView: View {
+    @EnvironmentObject private var store: TriFlowStore
+
+    public init() {}
+
+    public var body: some View {
+        ZStack(alignment: .top) {
+            #if os(macOS)
+            NavigationSplitView {
+                List(TriFlowStore.AppSection.allCases, selection: Binding(
+                    get: { Optional(store.selectedTab) },
+                    set: { if let val = $0 { store.selectedTab = val } }
+                )) { section in
+                    Label(section.rawValue, systemImage: section.icon)
+                        .tag(section)
+                }
+                .navigationTitle("TriFlow")
+            } detail: {
+                sectionView(store.selectedTab)
+            }
+            #else
+            TabView(selection: $store.selectedTab) {
+                ForEach(TriFlowStore.AppSection.allCases) { section in
+                    NavigationStack {
+                        sectionView(section)
+                    }
+                    .tabItem {
+                        Label(section.rawValue, systemImage: section.icon)
+                    }
+                    .tag(section)
+                }
+            }
+            #endif
+
+            if let toast = store.globalToast {
+                Text(toast)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(radius: 6)
+                    .padding(.top, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .sheet(item: $store.pendingSummaryRide) { ride in
+            RideSummarySheet(ride: ride)
+                .environmentObject(store)
+                .frame(minWidth: 460, minHeight: 560)
+        }
+    }
+
+    @ViewBuilder
+    private func sectionView(_ section: TriFlowStore.AppSection) -> some View {
+        switch section {
+        case .ride:
+            RideCockpitView(engine: store.rideEngine, sensors: store.sensorManager)
+                #if os(iOS)
+                .navigationBarHidden(true)
+                #endif
+        case .workouts:
+            WorkoutLibraryView()
+        case .routes:
+            RouteLibraryView()
+        case .history:
+            RideHistoryView()
+        case .settings:
+            SettingsView(strava: store.stravaService)
+        }
+    }
+}
