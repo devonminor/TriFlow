@@ -543,9 +543,10 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
         _ = (prevX, prevY, prevZ)
 
-        // Anchor bike height cleanly to road spine at bike z = -3.8 so wheels sit flush on asphalt
-        let bikeSegIdx = min(spinePoints.count - 1, 1)
-        let bikeY = spinePoints.isEmpty ? 0.0 : spinePoints[bikeSegIdx].y
+        // Anchor bike height continuously to exact road elevation at bikeZ = -3.8 (5.8m ahead of z=+2.0)
+        // so wheels stay 100% flush on asphalt with zero sinking or popping across segment boundaries!
+        let bikeRoadPt = route.point(atDistance: baseDistance + 5.8)
+        let bikeY = (bikeRoadPt.elevationMeters - baseElev) * elevExaggeration
         bikeRoot.position.y = SCNFloat(bikeY + 0.06)
 
         // Keep entire cyclist + wheels at 34%–46% from top (100% ABOVE the bottom HUD)
