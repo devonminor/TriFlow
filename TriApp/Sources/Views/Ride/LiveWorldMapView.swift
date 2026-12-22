@@ -20,38 +20,34 @@ public enum LiveWorldCameraStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Native Apple MapKit 3D Live World stage with forward look-ahead camera framing.
-/// Offsets the camera target ahead of the rider along `riderHeading` so:
-/// 1. The rider avatar stays clearly visible in the upper-center viewport (never hidden behind bottom HUD cards),
-/// 2. 300–500+ meters of upcoming road curves & 3D trees/buildings remain clearly visible in front of you, and
-/// 3. GPX landmark/text cue pins appear right on the road ahead.
+/// Native Apple MapKit 3D Live World stage with smooth 15 Hz linear forward interpolation between 1 Hz telemetry ticks,
+/// forward look-ahead camera framing, directional cyclist avatar, and live upcoming-slope elevation pill.
 public struct LiveWorldMapView: View {
     public let route: RouteCourse
-    public let riderLatitude: Double
-    public let riderLongitude: Double
-    public let riderHeading: Double
+    public let distanceMeters: Double
+    public let speedMPS: Double
     public let cameraStyle: LiveWorldCameraStyle
     public let isRiding: Bool
     public let cadenceRPM: Double
     public let gradePercent: Double
 
     @State private var cameraPosition: MapCameraPosition = .automatic
+    @State private var visualDistance: Double = 0
+    @State private var lastAnchorDate: Date = Date()
     @State private var pedalPulse: Bool = false
 
     public init(
         route: RouteCourse,
-        riderLatitude: Double,
-        riderLongitude: Double,
-        riderHeading: Double,
+        distanceMeters: Double,
+        speedMPS: Double,
         cameraStyle: LiveWorldCameraStyle = .detailed3D,
         isRiding: Bool = false,
         cadenceRPM: Double = 0,
         gradePercent: Double = 0
     ) {
         self.route = route
-        self.riderLatitude = riderLatitude
-        self.riderLongitude = riderLongitude
-        self.riderHeading = riderHeading
+        self.distanceMeters = distanceMeters
+        self.speedMPS = speedMPS
         self.cameraStyle = cameraStyle
         self.isRiding = isRiding
         self.cadenceRPM = cadenceRPM
@@ -60,10 +56,6 @@ public struct LiveWorldMapView: View {
 
     private var routeCoordinates: [CLLocationCoordinate2D] {
         route.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-    }
-
-    private var riderCoordinate: CLLocationCoordinate2D {
-        CLLocationCoordinate2D(latitude: riderLatitude, longitude: riderLongitude)
     }
 
     private var resolvedMapStyle: MapStyle {
@@ -76,73 +68,110 @@ public struct LiveWorldMapView: View {
     }
 
     public var body: some View {
-        Map(position: $cameraPosition, interactionModes: .all) {
-            // Glowing paved road course polyline
-            if routeCoordinates.count >= 2 {
-                MapPolyline(coordinates: routeCoordinates)
-                    .stroke(
-                        Color(red: 0.06, green: 0.85, blue: 0.96).opacity(0.92),
-                        style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
-                    )
-            }
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !isRiding)) { timeline in
+            let interpolatedDist = interpolatedDistance(at: timeline.date)
+            let livePt = route.point(atDistance: interpolatedDist)
+            let riderCoord = CLLocationCoordinate2D(latitude: livePt.latitude, longitude: livePt.longitude)
 
-            // Subtle cue / landmark markers along the course (from GPX <wpt> or park landmarks)
-            ForEach(route.cues) { cue in
-                let pt = route.point(atDistance: cue.distanceMeters)
-                Annotation(
-                    "",
-                    coordinate: CLLocationCoordinate2D(latitude: pt.latitude, longitude: pt.longitude)
-                ) {
-                    Circle()
-                        .fill(Color.cyan.opacity(0.85))
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            ZStack(alignment: .topTrailing) {
+                Map(position: $cameraPosition, interactionModes: .all) {
+                    if routeCoordinates.count >= 2 {
+                        MapPolyline(coordinates: routeCoordinates)
+                            .stroke(
+                                Color(red: 0.06, green: 0.85, blue: 0.96).opacity(0.92),
+                                style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
+                            )
+                    }
+
+                    ForEach(route.cues) { cue in
+                        let pt = route.point(atDistance: cue.distanceMeters)
+                        Annotation(
+                            "",
+                            coordinate: CLLocationCoordinate2D(latitude: pt.latitude, longitude: pt.longitude)
+                        ) {
+                            Circle()
+                                .fill(Color.cyan.opacity(0.85))
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                        }
+                    }
+
+                    Annotation("", coordinate: riderCoord) {
+                        cyclistMapAvatar
+                    }
                 }
-            }
+                .mapStyle(resolvedMapStyle)
+                .onChange(of: timeline.date) { _, now in
+                    let d = interpolatedDistance(at: now)
+                    let p = route.point(atDistance: d)
+                    updateCamera(
+                        riderCoord: CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude),
+                        heading: p.headingDegrees,
+                        animated: false
+                    )
+                }
 
-            // Directional Cyclist Avatar with forward sight cone
-            Annotation("", coordinate: riderCoordinate) {
-                cyclistMapAvatar
+                // Live upcoming-hill & slope mini horizon profile
+                UpcomingSlopePill(
+                    route: route,
+                    distanceMeters: interpolatedDist,
+                    currentGradePercent: livePt.gradePercent
+                )
+                .padding(.top, 102)
+                .padding(.trailing, 14)
+                .allowsHitTesting(false)
             }
         }
-        .mapStyle(resolvedMapStyle)
         .onAppear {
-            updateCamera(animated: false)
+            visualDistance = distanceMeters
+            lastAnchorDate = Date()
             pedalPulse = isRiding
+            let p = route.point(atDistance: distanceMeters)
+            updateCamera(
+                riderCoord: CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude),
+                heading: p.headingDegrees,
+                animated: false
+            )
         }
-        .onChange(of: riderLatitude) { _, _ in
-            updateCamera(animated: true)
-        }
-        .onChange(of: riderLongitude) { _, _ in
-            updateCamera(animated: true)
+        .onChange(of: distanceMeters) { _, newDist in
+            visualDistance = newDist
+            lastAnchorDate = Date()
         }
         .onChange(of: cameraStyle) { _, _ in
-            updateCamera(animated: true)
+            let p = route.point(atDistance: visualDistance)
+            updateCamera(
+                riderCoord: CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude),
+                heading: p.headingDegrees,
+                animated: true
+            )
         }
         .onChange(of: isRiding) { _, riding in
             pedalPulse = riding
-            updateCamera(animated: true)
+            lastAnchorDate = Date()
         }
+    }
+
+    private func interpolatedDistance(at now: Date) -> Double {
+        guard isRiding else { return distanceMeters }
+        let dt = min(1.2, max(0.0, now.timeIntervalSince(lastAnchorDate)))
+        return visualDistance + speedMPS * dt
     }
 
     // MARK: - Directional Cyclist Avatar
 
     private var cyclistMapAvatar: some View {
         ZStack {
-            // Forward direction chevron pointing UP (since the chase camera aligns heading = UP!)
             Image(systemName: "location.north.fill")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Color.cyan)
                 .offset(y: -24)
                 .shadow(color: .black.opacity(0.6), radius: 3)
 
-            // Cadence pulse aura
             Circle()
                 .fill(Color.cyan.opacity(isRiding ? 0.30 : 0.16))
                 .frame(width: pedalPulse && isRiding ? 44 : 34, height: pedalPulse && isRiding ? 44 : 34)
                 .animation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true), value: pedalPulse)
 
-            // Crisp orange/coral cyclist badge
             Circle()
                 .fill(
                     LinearGradient(
@@ -163,46 +192,41 @@ public struct LiveWorldMapView: View {
 
     // MARK: - Forward Look-Ahead Camera Framing
 
-    /// Computes a look-ahead camera target strictly ahead of the rider along `riderHeading`
-    /// so the rider sits cleanly in the visible road area while showing a wide stretch of road ahead.
-    private func updateCamera(animated: Bool) {
+    private func updateCamera(riderCoord: CLLocationCoordinate2D, heading: Double, animated: Bool) {
         let distance: CLLocationDistance
         let pitch: Double
         let lookAheadMeters: Double
 
         switch cameraStyle {
         case .detailed3D:
-            // Wide, clear 3D Park view so you easily see curves, trees, and upcoming climbs
             distance = 350
             pitch = 64
             lookAheadMeters = 135
         case .satellite3D:
-            // High-clarity aerial 3D satellite view
             distance = 430
             pitch = 60
             lookAheadMeters = 165
         case .riderPOV:
-            // Low-angle forward-facing perspective straight down the paved park drive
-            distance = 170
-            pitch = 75
+            distance = 175
+            pitch = 74
             lookAheadMeters = 105
         }
 
         let targetCoord = offsetCoordinate(
-            from: riderCoordinate,
+            from: riderCoord,
             distanceMeters: lookAheadMeters,
-            bearingDegrees: riderHeading
+            bearingDegrees: heading
         )
 
         let camera = MapCamera(
             centerCoordinate: targetCoord,
             distance: distance,
-            heading: riderHeading,
+            heading: heading,
             pitch: pitch
         )
 
         if animated {
-            withAnimation(.easeInOut(duration: 0.85)) {
+            withAnimation(.easeInOut(duration: 0.45)) {
                 cameraPosition = .camera(camera)
             }
         } else {

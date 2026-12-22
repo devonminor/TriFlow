@@ -12,6 +12,7 @@ public struct TriathlonDashboardView: View {
 
     @State private var selectedDisciplineFilter: TrainingDiscipline? = nil
     @State private var quickLogDiscipline: TrainingDiscipline? = nil
+    @State private var selectedActivity: MultiSportSession? = nil
     @State private var isRefreshingHealth = false
 
     public init() {}
@@ -43,7 +44,8 @@ public struct TriathlonDashboardView: View {
                 )
             )
         }
-        return combined.sorted { $0.startDate > $1.startDate }
+        // Automatically collapse & merge duplicate workouts logged by both Apple Watch & Strava
+        return MultiSportSession.deduplicated(combined)
     }
 
     private var startOfCurrentWeek: Date {
@@ -113,6 +115,16 @@ public struct TriathlonDashboardView: View {
             QuickLogSessionSheet(discipline: discipline)
                 .environmentObject(store)
         }
+        .sheet(item: $selectedActivity) { session in
+            if let matchingRide = savedRides.first(where: { $0.id == session.id }),
+               let record = matchingRide.decodeRecord() {
+                RideSummarySheet(ride: record)
+                    .environmentObject(store)
+            } else {
+                MultiSportActivityDetailSheet(session: session)
+                    .environmentObject(store)
+            }
+        }
         .task {
             await refreshAppleHealth()
         }
@@ -123,7 +135,7 @@ public struct TriathlonDashboardView: View {
     private var headerCard: some View {
         let done = thisWeekSessions.count
         let progress = min(1.0, Double(done) / Double(totalWeeklyGoal))
-        let greeting = store.settings.name.isEmpty ? "This Week" : "\(store.settings.name)'s Week"
+        let greeting = store.settings.greetingName.isEmpty ? "This Week" : "\(store.settings.greetingName)'s Week"
 
         return TriGlassCard(accent: TriTheme.electricCyan) {
             HStack(spacing: 16) {
@@ -422,7 +434,15 @@ public struct TriathlonDashboardView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedActivity = session
         }
     }
 
@@ -554,3 +574,219 @@ private struct QuickLogSessionSheet: View {
         dismiss()
     }
 }
+
+/// Detailed activity breakdown sheet when tapping any multi-sport session on the Training tab.
+private struct MultiSportActivityDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: TriFlowStore
+
+    let session: MultiSportSession
+
+    private var units: UnitSystem { store.settings.unitSystem }
+    private var accent: Color { TriTheme.color(for: session.discipline) }
+
+    private var endDate: Date {
+        session.startDate.addingTimeInterval(session.durationSeconds)
+    }
+
+    private var formattedDuration: String {
+        let total = Int(session.durationSeconds.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%dh %02dm", h, m)
+        }
+        return String(format: "%dm %02ds", m, s)
+    }
+
+    private var formattedDistance: String? {
+        guard let dist = session.distanceMeters, dist > 10 else { return nil }
+        if session.discipline == .swimming {
+            return units == .imperial
+                ? "\(Int((dist * 1.09361).rounded())) yd"
+                : "\(Int(dist.rounded())) m"
+        }
+        return String(format: "%.2f %@", units.formatDistance(meters: dist), units.distanceSymbol)
+    }
+
+    private var paceOrSpeedInfo: (label: String, value: String)? {
+        guard let dist = session.distanceMeters, dist > 50, session.durationSeconds > 10 else { return nil }
+        switch session.discipline {
+        case .cycling:
+            let speedMps = dist / session.durationSeconds
+            let disp = units.formatSpeed(metersPerSecond: speedMps)
+            return ("AVG SPEED", String(format: "%.1f %@", disp, units.speedSymbol))
+        case .running:
+            let unitDist = units.formatDistance(meters: dist)
+            guard unitDist > 0.01 else { return nil }
+            let secPerUnit = session.durationSeconds / unitDist
+            let mins = Int(secPerUnit) / 60
+            let secs = Int(secPerUnit) % 60
+            return ("AVG PACE", String(format: "%d:%02d /%@", mins, secs, units.distanceSymbol))
+        case .swimming:
+            let hundredUnits = units == .imperial ? (dist * 1.09361) / 100.0 : dist / 100.0
+            guard hundredUnits > 0.1 else { return nil }
+            let secPer100 = session.durationSeconds / hundredUnits
+            let mins = Int(secPer100) / 60
+            let secs = Int(secPer100) % 60
+            return ("SWIM PACE", String(format: "%d:%02d /100%@", mins, secs, units == .imperial ? "yd" : "m"))
+        case .lifting:
+            return nil
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Hero Banner
+                    TriGlassCard(accent: accent) {
+                        HStack(spacing: 14) {
+                            Image(systemName: session.discipline.systemImage)
+                                .font(.title2.bold())
+                                .foregroundStyle(.white)
+                                .frame(width: 54, height: 54)
+                                .background(accent, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(session.discipline.displayName.uppercased())
+                                    .font(.caption2.bold())
+                                    .tracking(1.1)
+                                    .foregroundStyle(accent)
+                                Text(session.title)
+                                    .font(.title3.bold())
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("\(session.startDate.formatted(date: .abbreviated, time: .shortened)) – \(endDate.formatted(date: .omitted, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+
+                    // Key Metrics Grid
+                    let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+                    LazyVGrid(columns: cols, spacing: 12) {
+                        detailTile(label: "DURATION", value: formattedDuration, accent: accent)
+
+                        if let distStr = formattedDistance {
+                            detailTile(label: "DISTANCE", value: distStr, accent: TriTheme.runEmerald)
+                        }
+                        if let pace = paceOrSpeedInfo {
+                            detailTile(label: pace.label, value: pace.value, accent: TriTheme.electricCyan)
+                        }
+                        if let watts = session.averagePowerWatts {
+                            detailTile(label: "AVG POWER", value: "\(watts) W", accent: TriTheme.electricCyan)
+                        }
+                        if let hr = session.averageHeartRateBPM {
+                            detailTile(label: "AVG HEART RATE", value: "\(hr) bpm", accent: TriTheme.healthPink)
+                        }
+                        if let kcal = session.activeCalories, kcal > 0 {
+                            detailTile(label: "ACTIVE ENERGY", value: "\(Int(kcal.rounded())) kcal", accent: TriTheme.coralOrange)
+                        }
+                        if let effort = session.effortScore {
+                            detailTile(label: "EXERTION LEVEL", value: "\(effort) / 10", accent: TriTheme.coralOrange)
+                        }
+                    }
+
+                    // Effort Scale Bar
+                    if let effort = session.effortScore {
+                        TriGlassCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label("Apple Fitness Effort", systemImage: "flame.fill")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(TriTheme.coralOrange)
+                                    Spacer()
+                                    Text("\(effort) / 10")
+                                        .font(.subheadline.bold().monospacedDigit())
+                                }
+                                HStack(spacing: 4) {
+                                    ForEach(1...10, id: \.self) { level in
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(level <= effort ? TriTheme.coralOrange : Color.white.opacity(0.1))
+                                            .frame(height: 10)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Source & Deduplication Metadata
+                    TriGlassCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label("Recorded Source", systemImage: "antenna.radiowaves.left.and.right")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(session.source)
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.1), in: Capsule())
+                            }
+                            if session.source.contains("+") {
+                                Text("Automatically deduplicated and merged overlapping workout entries so your weekly totals stay accurate.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    // Notes
+                    if !session.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        TriGlassCard {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("NOTES")
+                                    .font(.caption2.bold())
+                                    .tracking(1.1)
+                                    .foregroundStyle(.secondary)
+                                Text(session.notes)
+                                    .font(.subheadline)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+            }
+            .background(TriTheme.heroBackground)
+            .preferredColorScheme(.dark)
+            .navigationTitle("Activity Details")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .bold()
+                }
+            }
+        }
+    }
+
+    private func detailTile(label: String, value: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.6)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 20, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(TriTheme.cardBorder, lineWidth: 1))
+    }
+}
+

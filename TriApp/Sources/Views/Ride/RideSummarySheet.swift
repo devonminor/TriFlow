@@ -140,33 +140,33 @@ public struct RideSummarySheet: View {
     private var celebrationHeroBanner: some View {
         ZStack {
             CelebrationParticlesView(triggered: showCelebration)
-                .frame(height: 140)
+                .frame(height: 120)
                 .allowsHitTesting(false)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 ZStack {
                     Circle()
                         .stroke(TriTheme.brandGradient, lineWidth: 2)
-                        .frame(width: 84, height: 84)
+                        .frame(width: 74, height: 74)
                         .scaleEffect(pulseRing ? 1.18 : 0.95)
                         .opacity(pulseRing ? 0.15 : 0.65)
 
                     Circle()
                         .fill(TriTheme.brandGradient)
-                        .frame(width: 64, height: 64)
+                        .frame(width: 58, height: 58)
                         .shadow(color: TriTheme.electricCyan.opacity(0.45), radius: 14)
 
                     Image(systemName: "checkmark")
-                        .font(.system(size: 30, weight: .black))
+                        .font(.system(size: 26, weight: .black))
                         .foregroundStyle(.white)
                 }
                 .scaleEffect(showCelebration ? 1.0 : 0.35)
                 .opacity(showCelebration ? 1.0 : 0.0)
 
-                Text("Great Ride\(store.settings.name.isEmpty ? "!" : ", \(store.settings.name)!")")
-                    .font(.system(size: 25, weight: .heavy, design: .rounded))
+                Text("Great Ride\(store.settings.greetingName.isEmpty ? "!" : ", \(store.settings.greetingName)!")")
+                    .font(.system(size: 24, weight: .heavy, design: .rounded))
                     .multilineTextAlignment(.center)
-                    .offset(y: showCelebration ? 0 : 12)
+                    .offset(y: showCelebration ? 0 : 10)
                     .opacity(showCelebration ? 1 : 0)
 
                 Text("\(ride.title) • \(formatDuration(ride.stats.durationSeconds))")
@@ -175,11 +175,12 @@ public struct RideSummarySheet: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Spacious 2-Column Headline Metrics Grid (Zero Clipping!)
+    // MARK: - Spacious 2-Column Headline Metrics Grid
 
     private var headlineMetricsGrid: some View {
         let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
@@ -223,7 +224,7 @@ public struct RideSummarySheet: View {
                 accent: .yellow
             )
         }
-        .offset(y: showCelebration ? 0 : 18)
+        .offset(y: showCelebration ? 0 : 14)
         .opacity(showCelebration ? 1 : 0)
     }
 
@@ -231,12 +232,12 @@ public struct RideSummarySheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 10, weight: .bold))
-                .tracking(0.8)
+                .tracking(0.6)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
-                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .font(.system(size: 21, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(accent)
                     .lineLimit(1)

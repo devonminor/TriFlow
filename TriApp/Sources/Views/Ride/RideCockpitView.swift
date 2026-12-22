@@ -18,7 +18,8 @@ public struct RideCockpitView: View {
     @State private var showSensorSheet = false
     @State private var showQuickERGAlert = false
     @State private var showWorkoutPlanSheet = false
-    @State private var showWorkoutPickerSheet = false
+    @State private var showWorkoutLibrarySheet = false
+    @State private var showRouteLibrarySheet = false
     @State private var quickERGInput: String = "180"
     @State private var liveCameraStyle: LiveWorldCameraStyle = .detailed3D
 
@@ -84,7 +85,9 @@ public struct RideCockpitView: View {
                         }
                     }
             }
-            .frame(minWidth: 420, minHeight: 480)
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 500)
+            #endif
         }
         .sheet(isPresented: $showWorkoutPlanSheet) {
             if let workout = engine.activeWorkout {
@@ -95,11 +98,42 @@ public struct RideCockpitView: View {
                         engine.startRide(workout: workout, route: engine.activeRoute, mode: .erg, world: engine.worldMode)
                     }
                 )
-                .frame(minWidth: 420, minHeight: 540)
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 560)
+                #endif
             }
         }
-        .sheet(isPresented: $showWorkoutPickerSheet) {
-            quickWorkoutPickerSheet
+        .sheet(isPresented: $showWorkoutLibrarySheet) {
+            NavigationStack {
+                WorkoutLibraryView(onSelectionComplete: {
+                    showWorkoutLibrarySheet = false
+                })
+                .environmentObject(store)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showWorkoutLibrarySheet = false }
+                    }
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 500, minHeight: 600)
+            #endif
+        }
+        .sheet(isPresented: $showRouteLibrarySheet) {
+            NavigationStack {
+                RouteLibraryView(onSelectionComplete: {
+                    showRouteLibrarySheet = false
+                })
+                .environmentObject(store)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showRouteLibrarySheet = false }
+                    }
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 500, minHeight: 600)
+            #endif
         }
         .alert("Set Quick ERG Target", isPresented: $showQuickERGAlert) {
             TextField("Target Watts (e.g. 180)", text: $quickERGInput)
@@ -129,16 +163,19 @@ public struct RideCockpitView: View {
         switch engine.worldMode {
         case .virtual3D:
             VirtualWorldSceneView(
+                route: engine.activeRoute,
                 theme: engine.activeRoute.virtualTheme,
                 speedMPS: engine.telemetry.speedMetersPerSecond,
+                cadenceRPM: engine.telemetry.cadenceRPM,
                 gradePercent: engine.telemetry.currentGradePercent,
                 distanceMeters: engine.telemetry.distanceMeters,
                 powerZoneHex: currentZone.hexColor,
-                showUpcomingGate: engine.activeWorkout != nil
+                showUpcomingGate: engine.activeWorkout != nil,
+                isRiding: engine.isRiding && !engine.isPaused
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.35), Color.clear, Color.black.opacity(0.55)],
+                    colors: [Color.black.opacity(0.32), Color.clear, Color.black.opacity(0.55)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -147,9 +184,8 @@ public struct RideCockpitView: View {
         case .liveMap3D:
             LiveWorldMapView(
                 route: engine.activeRoute,
-                riderLatitude: engine.telemetry.latitude ?? engine.activeRoute.points.first?.latitude ?? 40.67162,
-                riderLongitude: engine.telemetry.longitude ?? engine.activeRoute.points.first?.longitude ?? -73.97018,
-                riderHeading: engine.telemetry.headingDegrees ?? engine.activeRoute.points.first?.headingDegrees ?? 215,
+                distanceMeters: engine.telemetry.distanceMeters,
+                speedMPS: engine.telemetry.speedMetersPerSecond,
                 cameraStyle: liveCameraStyle,
                 isRiding: engine.isRiding && !engine.isPaused,
                 cadenceRPM: engine.telemetry.cadenceRPM,
@@ -157,7 +193,7 @@ public struct RideCockpitView: View {
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.30), Color.clear, Color.black.opacity(0.55)],
+                    colors: [Color.black.opacity(0.28), Color.clear, Color.black.opacity(0.55)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -352,7 +388,7 @@ public struct RideCockpitView: View {
                                 Label(String(format: "%.0f TSS", workout.estimatedTSS(ftpWatts: store.settings.ftpWatts)), systemImage: "flame")
                                 Label("\(workout.steps.count) steps", systemImage: "list.bullet")
                                 Spacer()
-                                Button("Change") { showWorkoutPickerSheet = true }
+                                Button("Workouts") { showWorkoutLibrarySheet = true }
                                     .font(.caption.bold())
                                     .foregroundStyle(TriTheme.electricCyan)
                                     .buttonStyle(.plain)
@@ -374,7 +410,7 @@ public struct RideCockpitView: View {
                                         .font(.headline)
                                 }
                                 Spacer()
-                                Button("Add Workout") { showWorkoutPickerSheet = true }
+                                Button("Routes & GPX") { showRouteLibrarySheet = true }
                                     .font(.caption.bold())
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
@@ -407,6 +443,11 @@ public struct RideCockpitView: View {
                                 if !engine.activeRoute.cues.isEmpty {
                                     Label("\(engine.activeRoute.cues.count) cues", systemImage: "signpost.right.fill")
                                 }
+                                Spacer()
+                                Button("Workouts") { showWorkoutLibrarySheet = true }
+                                    .font(.caption.bold())
+                                    .foregroundStyle(TriTheme.coralOrange)
+                                    .buttonStyle(.plain)
                             }
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -488,6 +529,35 @@ public struct RideCockpitView: View {
                     .lineLimit(1)
             }
 
+            // Merged Workouts & Routes quick selector bar right inside Ride tab
+            HStack(spacing: 8) {
+                Button {
+                    showRouteLibrarySheet = true
+                } label: {
+                    Label("Routes & GPX", systemImage: "map.fill")
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showWorkoutLibrarySheet = true
+                } label: {
+                    Label("Workouts & Upload", systemImage: "bolt.heart.fill")
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(TriTheme.coralOrange)
+                }
+                .buttonStyle(.plain)
+            }
+
             // Inline Structured Workout Plan Preview right before starting!
             if let workout = engine.activeWorkout {
                 VStack(spacing: 6) {
@@ -504,8 +574,8 @@ public struct RideCockpitView: View {
 
                         Spacer()
 
-                        Button("Switch Workout") {
-                            showWorkoutPickerSheet = true
+                        Button("Change") {
+                            showWorkoutLibrarySheet = true
                         }
                         .font(.caption.bold())
                         .buttonStyle(.plain)
@@ -514,15 +584,6 @@ public struct RideCockpitView: View {
                 }
                 .padding(10)
                 .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
-            } else {
-                Button {
-                    showWorkoutPickerSheet = true
-                } label: {
-                    Label("Add Structured ERG Workout Plan", systemImage: "bolt.heart.fill")
-                        .font(.caption.bold())
-                        .foregroundStyle(.cyan)
-                }
-                .buttonStyle(.plain)
             }
 
             readyActionButtons
@@ -884,58 +945,6 @@ public struct RideCockpitView: View {
             .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
-    }
-
-    // MARK: - Quick Workout Switcher Sheet (Pick & Inspect Before Riding)
-
-    private var quickWorkoutPickerSheet: some View {
-        NavigationStack {
-            List {
-                if engine.activeWorkout != nil {
-                    Section {
-                        Button(role: .destructive) {
-                            engine.prepareRide(workout: nil)
-                            showWorkoutPickerSheet = false
-                        } label: {
-                            Label("Clear Workout (Free / Route SIM Ride)", systemImage: "xmark.circle")
-                        }
-                    }
-                }
-
-                Section("Select a Structured Workout to Preview") {
-                    ForEach(StructuredWorkout.builtInLibrary) { workout in
-                        Button {
-                            engine.prepareRide(workout: workout)
-                            showWorkoutPickerSheet = false
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(workout.title)
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    Text("\(Int(workout.totalDurationSeconds / 60)) min")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.secondary)
-                                }
-                                WorkoutIntervalProfileBar(workout: workout, ftpWatts: store.settings.ftpWatts, height: 28)
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Choose Workout")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showWorkoutPickerSheet = false }
-                }
-            }
-        }
-        .frame(minWidth: 380, minHeight: 440)
     }
 
     private func zoneColor(_ zone: PowerZone) -> Color {

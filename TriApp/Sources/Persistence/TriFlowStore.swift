@@ -30,8 +30,6 @@ public final class TriFlowStore: ObservableObject {
     public enum AppSection: String, CaseIterable, Identifiable {
         case dashboard = "Training"
         case ride = "Ride"
-        case workouts = "Workouts"
-        case routes = "Routes"
         case settings = "Settings"
 
         public var id: String { rawValue }
@@ -40,8 +38,6 @@ public final class TriFlowStore: ObservableObject {
             switch self {
             case .dashboard: return "figure.run.circle.fill"
             case .ride: return "bicycle"
-            case .workouts: return "bolt.heart.fill"
-            case .routes: return "globe.americas.fill"
             case .settings: return "gearshape.fill"
             }
         }

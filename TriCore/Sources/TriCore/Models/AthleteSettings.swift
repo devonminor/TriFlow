@@ -172,9 +172,25 @@ public struct VirtualShiftingConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// A timestamped athlete biometric or performance measurement (for Weight & FTP trend graphs).
+public struct MetricHistoryPoint: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var date: Date
+    public var value: Double
+
+    public init(id: UUID = UUID(), date: Date = Date(), value: Double) {
+        self.id = id
+        self.date = date
+        self.value = value
+    }
+}
+
 /// Core athlete profile and app preferences (backward-compatible Codable).
 public struct AthleteSettings: Codable, Equatable, Sendable {
     public var hasCompletedOnboarding: Bool
+    public var firstName: String
+    public var lastName: String
+    /// Full display name kept in sync with `firstName` + `lastName` for backward compatibility.
     public var name: String
     /// Full date of birth (synced from Apple Health or picked in onboarding).
     public var birthday: Date?
@@ -188,13 +204,17 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var language: AppLanguage
     /// Rider body mass in kilograms (stored internally in SI; displayed in lb/kg).
     public var weightKg: Double
+    /// Timestamped weight history in kilograms for progress graphing.
+    public var weightHistoryKg: [MetricHistoryPoint]
     /// Bike + gear mass in kilograms.
     public var bikeWeightKg: Double
     /// Functional Threshold Power in watts.
     public var ftpWatts: Int
+    /// Timestamped FTP history in watts for progression graphing.
+    public var ftpHistoryWatts: [MetricHistoryPoint]
     /// Max heart rate in bpm.
     public var maxHeartRate: Int
-    /// Resting heart rate in bpm.
+    /// Legacy resting heart rate retained for Codable compatibility (not shown in profile UI).
     public var restingHeartRate: Int
     /// Auto-pause workout when cadence and power drop to 0 for 3+ seconds.
     public var autoPauseEnabled: Bool
@@ -209,10 +229,42 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     /// Auto-upload finished rides to Strava when connected.
     public var autoSyncStrava: Bool
 
+    /// Full combined name (`firstName lastName`), falling back to legacy `name`.
+    public var fullName: String {
+        let joined = [firstName, lastName]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return joined.isEmpty ? name.trimmingCharacters(in: .whitespacesAndNewlines) : joined
+    }
+
+    /// Friendly first name for greetings ("Devon").
+    public var greetingName: String {
+        let f = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !f.isEmpty { return f }
+        return name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: " ")
+            .first
+            .map(String.init) ?? ""
+    }
+
     /// Effective current age in years (derived from `birthday` if present).
     public var computedAge: Int {
         guard let birthday else { return age }
         return Self.age(fromBirthday: birthday)
+    }
+
+    public mutating func recordWeight(kilograms: Double, date: Date = Date()) {
+        weightKg = kilograms
+        weightHistoryKg.append(MetricHistoryPoint(date: date, value: kilograms))
+        weightHistoryKg.sort { $0.date < $1.date }
+    }
+
+    public mutating func recordFTP(watts: Int, date: Date = Date()) {
+        let clamped = max(60, min(600, watts))
+        ftpWatts = clamped
+        ftpHistoryWatts.append(MetricHistoryPoint(date: date, value: Double(clamped)))
+        ftpHistoryWatts.sort { $0.date < $1.date }
     }
 
     public static func age(fromBirthday birthday: Date, now: Date = Date()) -> Int {
@@ -226,6 +278,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
 
     public init(
         hasCompletedOnboarding: Bool = false,
+        firstName: String = "",
+        lastName: String = "",
         name: String = "",
         birthday: Date? = nil,
         age: Int = 26,
@@ -234,8 +288,10 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         unitSystem: UnitSystem = .imperial,
         language: AppLanguage = .system,
         weightKg: Double = 77.11, // ~170 lb
+        weightHistoryKg: [MetricHistoryPoint] = [],
         bikeWeightKg: Double = 8.5, // ~18.7 lb
         ftpWatts: Int = 220,
+        ftpHistoryWatts: [MetricHistoryPoint] = [],
         maxHeartRate: Int = 190,
         restingHeartRate: Int = 52,
         autoPauseEnabled: Bool = true,
@@ -247,7 +303,20 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         autoSyncStrava: Bool = false
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
-        self.name = name
+        let resolvedFirst: String
+        let resolvedLast: String
+        if firstName.isEmpty && lastName.isEmpty && !name.isEmpty {
+            let parts = name.split(separator: " ", maxSplits: 1)
+            resolvedFirst = parts.first.map(String.init) ?? ""
+            resolvedLast = parts.count > 1 ? String(parts[1]) : ""
+        } else {
+            resolvedFirst = firstName
+            resolvedLast = lastName
+        }
+        self.firstName = resolvedFirst
+        self.lastName = resolvedLast
+        let combined = [resolvedFirst, resolvedLast].filter { !$0.isEmpty }.joined(separator: " ")
+        self.name = combined.isEmpty ? name : combined
         self.birthday = birthday
         self.age = birthday.map { Self.age(fromBirthday: $0) } ?? age
         self.heightCm = heightCm
@@ -255,8 +324,10 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.unitSystem = unitSystem
         self.language = language
         self.weightKg = weightKg
+        self.weightHistoryKg = weightHistoryKg.isEmpty ? [MetricHistoryPoint(date: Date(), value: weightKg)] : weightHistoryKg
         self.bikeWeightKg = bikeWeightKg
         self.ftpWatts = ftpWatts
+        self.ftpHistoryWatts = ftpHistoryWatts.isEmpty ? [MetricHistoryPoint(date: Date(), value: Double(ftpWatts))] : ftpHistoryWatts
         self.maxHeartRate = maxHeartRate
         self.restingHeartRate = restingHeartRate
         self.autoPauseEnabled = autoPauseEnabled
@@ -273,7 +344,19 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = AthleteSettings()
         self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? defaults.hasCompletedOnboarding
-        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? defaults.name
+        let legacyName = try c.decodeIfPresent(String.self, forKey: .name) ?? defaults.name
+        let decFirst = try c.decodeIfPresent(String.self, forKey: .firstName)
+        let decLast = try c.decodeIfPresent(String.self, forKey: .lastName)
+        if let decFirst, let decLast {
+            self.firstName = decFirst
+            self.lastName = decLast
+        } else {
+            let parts = legacyName.split(separator: " ", maxSplits: 1)
+            self.firstName = parts.first.map(String.init) ?? ""
+            self.lastName = parts.count > 1 ? String(parts[1]) : ""
+        }
+        let combined = [self.firstName, self.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+        self.name = combined.isEmpty ? legacyName : combined
         self.birthday = try c.decodeIfPresent(Date.self, forKey: .birthday)
         let decodedAge = try c.decodeIfPresent(Int.self, forKey: .age) ?? defaults.age
         self.age = self.birthday.map { Self.age(fromBirthday: $0) } ?? decodedAge
@@ -281,9 +364,15 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.biologicalSex = try c.decodeIfPresent(String.self, forKey: .biologicalSex)
         self.unitSystem = try c.decodeIfPresent(UnitSystem.self, forKey: .unitSystem) ?? defaults.unitSystem
         self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
-        self.weightKg = try c.decodeIfPresent(Double.self, forKey: .weightKg) ?? defaults.weightKg
+        let decodedWeight = try c.decodeIfPresent(Double.self, forKey: .weightKg) ?? defaults.weightKg
+        self.weightKg = decodedWeight
+        let decodedWeightHist = try c.decodeIfPresent([MetricHistoryPoint].self, forKey: .weightHistoryKg) ?? []
+        self.weightHistoryKg = decodedWeightHist.isEmpty ? [MetricHistoryPoint(date: Date(), value: decodedWeight)] : decodedWeightHist
         self.bikeWeightKg = try c.decodeIfPresent(Double.self, forKey: .bikeWeightKg) ?? defaults.bikeWeightKg
-        self.ftpWatts = try c.decodeIfPresent(Int.self, forKey: .ftpWatts) ?? defaults.ftpWatts
+        let decodedFTP = try c.decodeIfPresent(Int.self, forKey: .ftpWatts) ?? defaults.ftpWatts
+        self.ftpWatts = decodedFTP
+        let decodedFTPHist = try c.decodeIfPresent([MetricHistoryPoint].self, forKey: .ftpHistoryWatts) ?? []
+        self.ftpHistoryWatts = decodedFTPHist.isEmpty ? [MetricHistoryPoint(date: Date(), value: Double(decodedFTP))] : decodedFTPHist
         self.maxHeartRate = try c.decodeIfPresent(Int.self, forKey: .maxHeartRate) ?? defaults.maxHeartRate
         self.restingHeartRate = try c.decodeIfPresent(Int.self, forKey: .restingHeartRate) ?? defaults.restingHeartRate
         self.autoPauseEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPauseEnabled) ?? defaults.autoPauseEnabled

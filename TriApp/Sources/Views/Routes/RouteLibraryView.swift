@@ -13,40 +13,61 @@ public struct RouteLibraryView: View {
     @State private var isImportingGPX = false
     @State private var importError: String?
 
-    public init() {}
+    public let onSelectionComplete: (() -> Void)?
+
+    public init(onSelectionComplete: (() -> Void)? = nil) {
+        self.onSelectionComplete = onSelectionComplete
+    }
 
     private var units: UnitSystem { store.settings.unitSystem }
     private var importedRoutes: [RouteCourse] { savedEntities.compactMap { $0.decodeCourse() } }
 
     public var body: some View {
         List {
+            Section("Upload GPX Route") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Import any real-world .gpx road route — waypoints and descriptions automatically appear as on-screen cues while you ride.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        isImportingGPX = true
+                    } label: {
+                        Label("Upload .gpx Route File", systemImage: "map.fill")
+                            .font(.subheadline.bold())
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.vertical, 4)
+            }
+
             if !importedRoutes.isEmpty {
-                Section("My Imported GPX Courses (Live World Ready)") {
+                Section("My Uploaded GPX Courses") {
                     ForEach(importedRoutes) { route in
                         routeRow(route, preferredWorld: .liveMap3D)
                     }
                 }
             }
 
-            Section("Built-in Virtual & Live Worlds") {
+            Section("Built-in Road & Virtual Courses") {
                 ForEach(RouteCourse.builtInCourses) { route in
                     routeRow(route, preferredWorld: route.isRealWorldGPX ? .liveMap3D : .virtual3D)
                 }
             }
         }
-        .navigationTitle("Worlds & Routes")
+        .navigationTitle("Routes & GPX")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     isImportingGPX = true
                 } label: {
-                    Label("Import .gpx", systemImage: "map.fill")
+                    Label("Upload .gpx", systemImage: "map.fill")
                 }
             }
         }
         .fileImporter(
             isPresented: $isImportingGPX,
-            allowedContentTypes: [UTType.xml, UTType(filenameExtension: "gpx") ?? .xml],
+            allowedContentTypes: [.item],
             allowsMultipleSelection: false
         ) { result in
             handleGPXImport(result)
@@ -77,16 +98,19 @@ public struct RouteLibraryView: View {
                         .lineLimit(2)
                 }
                 Spacer()
-                Menu("Ride") {
-                    Button("Preview in Live World (3D Map)") {
+                Menu("Select") {
+                    Button("Load in Live World (3D Map)") {
                         store.rideEngine.prepareRide(workout: store.rideEngine.activeWorkout, route: route, world: .liveMap3D)
                         store.selectedTab = .ride
+                        onSelectionComplete?()
                     }
-                    Button("Start Now in Live World (3D Map)") {
-                        launch(route: route, world: .liveMap3D)
+                    Button("Load in Virtual World (60 FPS 3D)") {
+                        store.rideEngine.prepareRide(workout: store.rideEngine.activeWorkout, route: route, world: .virtual3D)
+                        store.selectedTab = .ride
+                        onSelectionComplete?()
                     }
-                    Button("Start Now in Virtual World (3D)") {
-                        launch(route: route, world: .virtual3D)
+                    Button("Start Riding Immediately") {
+                        launch(route: route, world: preferredWorld)
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -130,6 +154,7 @@ public struct RouteLibraryView: View {
     private func launch(route: RouteCourse, world: WorldDisplayMode) {
         store.rideEngine.startRide(workout: nil, route: route, mode: .sim, world: world)
         store.selectedTab = .ride
+        onSelectionComplete?()
     }
 
     private func handleGPXImport(_ result: Result<[URL], Error>) {

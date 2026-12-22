@@ -50,7 +50,9 @@ public struct MainNavigationView: View {
         .sheet(item: $store.pendingSummaryRide) { ride in
             RideSummarySheet(ride: ride)
                 .environmentObject(store)
-                .frame(minWidth: 460, minHeight: 560)
+                #if os(macOS)
+                .frame(minWidth: 520, minHeight: 620)
+                #endif
         }
     }
 
@@ -64,10 +66,6 @@ public struct MainNavigationView: View {
                 #if os(iOS)
                 .navigationBarHidden(true)
                 #endif
-        case .workouts:
-            WorkoutLibraryView()
-        case .routes:
-            RouteLibraryView()
         case .settings:
             SettingsView(strava: store.stravaService)
         }

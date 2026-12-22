@@ -237,5 +237,102 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(course.cues.last?.message, "Drop 2 gears and stay seated!")
         XCTAssertNotNil(course.activeCue(atDistance: course.cues.last?.distanceMeters ?? 0, loop: false))
     }
+
+    func testWorkoutFileImporterERGAndMRC() throws {
+        let mrc = """
+        [COURSE HEADER]
+        VERSION = 2
+        UNITS = ENGLISH
+        DESCRIPTION = Triathlon Tempo Progression
+        FILE NAME = tempo_builder.mrc
+        MINUTES PERCENT
+        [END COURSE HEADER]
+        [COURSE DATA]
+        0.00\t50
+        5.00\t75
+        5.00\t88
+        15.00\t88
+        15.00\t65
+        20.00\t45
+        [END COURSE DATA]
+        [COURSE TEXT]
+        300\tSettle into aero position!\t10
+        [END COURSE TEXT]
+        """
+        let workout = try WorkoutFileImporter.importWorkout(
+            data: Data(mrc.utf8),
+            fileName: "tempo_builder.mrc",
+            athleteFTPWatts: 220
+        )
+        XCTAssertEqual(workout.title, "tempo_builder")
+        XCTAssertEqual(workout.steps.count, 3)
+        XCTAssertEqual(workout.steps[0].kind, .warmup)
+        XCTAssertEqual(workout.steps[1].kind, .intervalOn)
+        XCTAssertEqual(workout.steps[1].textCues.first?.message, "Settle into aero position!")
+        XCTAssertEqual(workout.steps[2].kind, .cooldown)
+        XCTAssertEqual(workout.totalDurationSeconds, 1200, accuracy: 1.0)
+    }
+
+    func testMultiSportSessionDeduplication() {
+        let start = Date()
+        let watchRide = MultiSportSession(
+            discipline: .cycling,
+            title: "Indoor Cycling",
+            startDate: start,
+            durationSeconds: 3600,
+            distanceMeters: 28_000,
+            averageHeartRateBPM: 146,
+            effortScore: 7,
+            source: "Apple Watch"
+        )
+        let stravaRide = MultiSportSession(
+            discipline: .cycling,
+            title: "Morning Prospect Park Ride",
+            startDate: start.addingTimeInterval(45), // 45s offset
+            durationSeconds: 3580,
+            distanceMeters: 28_400,
+            averagePowerWatts: 196,
+            source: "Strava"
+        )
+        let separateRun = MultiSportSession(
+            discipline: .running,
+            title: "Brick Run",
+            startDate: start.addingTimeInterval(4000),
+            durationSeconds: 1800,
+            distanceMeters: 5000,
+            source: "Apple Watch"
+        )
+
+        let deduped = MultiSportSession.deduplicated([watchRide, stravaRide, separateRun])
+        XCTAssertEqual(deduped.count, 2)
+        let bike = deduped.first { $0.discipline == .cycling }
+        XCTAssertEqual(bike?.averagePowerWatts, 196)
+        XCTAssertEqual(bike?.averageHeartRateBPM, 146)
+        XCTAssertEqual(bike?.effortScore, 7)
+    }
+
+    func testAthleteSettingsNameAndMetricHistory() throws {
+        var settings = AthleteSettings(firstName: "Devon", lastName: "Minor", weightKg: 77.0, ftpWatts: 196)
+        XCTAssertEqual(settings.fullName, "Devon Minor")
+        XCTAssertEqual(settings.greetingName, "Devon")
+        XCTAssertEqual(settings.ftpWatts, 196)
+        XCTAssertEqual(settings.ftpHistoryWatts.count, 1)
+        XCTAssertEqual(settings.weightHistoryKg.count, 1)
+
+        settings.recordFTP(watts: 204, date: Date().addingTimeInterval(3600))
+        settings.recordWeight(kilograms: 76.2, date: Date().addingTimeInterval(3600))
+        XCTAssertEqual(settings.ftpWatts, 204)
+        XCTAssertEqual(settings.ftpHistoryWatts.count, 2)
+        XCTAssertEqual(settings.weightKg, 76.2, accuracy: 0.01)
+        XCTAssertEqual(settings.weightHistoryKg.count, 2)
+
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AthleteSettings.self, from: data)
+        XCTAssertEqual(decoded.firstName, "Devon")
+        XCTAssertEqual(decoded.lastName, "Minor")
+        XCTAssertEqual(decoded.ftpWatts, 204)
+        XCTAssertEqual(decoded.ftpHistoryWatts.count, 2)
+    }
 }
+
 

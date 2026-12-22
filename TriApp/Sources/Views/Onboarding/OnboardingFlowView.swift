@@ -12,7 +12,8 @@ public struct OnboardingFlowView: View {
 
     @State private var unitSystem: UnitSystem = .imperial
     @State private var language: AppLanguage = .system
-    @State private var name: String = ""
+    @State private var firstName: String = ""
+    @State private var lastName: String = ""
     @State private var birthday: Date = AthleteSettings.defaultBirthday(ageYears: 26)
     @State private var heightFeet: Int = 5
     @State private var heightInches: Int = 10
@@ -20,7 +21,6 @@ public struct OnboardingFlowView: View {
     @State private var biologicalSex: String? = nil
     @State private var displayWeight: Double = 170
     @State private var ftpWatts: Int = 220
-    @State private var restingHR: Int = 52
     @State private var liftDays: Int = 4
     @State private var swimDays: Int = 3
     @State private var runDays: Int = 3
@@ -298,7 +298,7 @@ public struct OnboardingFlowView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Auto-Fill from Apple Health")
                                     .font(.headline)
-                                Text("Birthday, height, weight, FTP & resting HR")
+                                Text("Birthday, height, weight & cycling FTP")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -338,13 +338,30 @@ public struct OnboardingFlowView: View {
             TriGlassCard {
                 VStack(spacing: 14) {
                     HStack {
-                        Label("Name", systemImage: "person.fill")
+                        Label("First Name", systemImage: "person.fill")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        TextField("Your name", text: $name)
+                        TextField("First name", text: $firstName)
+                            #if os(iOS)
+                            .textContentType(.givenName)
+                            #endif
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.next)
+                            .frame(maxWidth: 190)
+                    }
+                    Divider().overlay(Color.white.opacity(0.08))
+
+                    HStack {
+                        Label("Last Name", systemImage: "person.text.rectangle")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("Last name", text: $lastName)
+                            #if os(iOS)
+                            .textContentType(.familyName)
+                            #endif
                             .multilineTextAlignment(.trailing)
                             .submitLabel(.done)
-                            .frame(maxWidth: 200)
+                            .frame(maxWidth: 190)
                     }
                     Divider().overlay(Color.white.opacity(0.08))
 
@@ -404,28 +421,41 @@ public struct OnboardingFlowView: View {
             // Interactive FTP & Power Zones Card
             TriGlassCard(accent: TriTheme.electricCyan) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .center, spacing: 8) {
                         Label("Cycling FTP", systemImage: "bolt.fill")
                             .font(.headline)
                             .foregroundStyle(TriTheme.electricCyan)
                         Spacer()
-                        Text("\(ftpWatts)")
-                            .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        TextField("FTP", value: $ftpWatts, format: .number)
+                            #if os(iOS)
+                            .keyboardType(.numberPad)
+                            #endif
+                            .font(.system(size: 26, weight: .heavy, design: .rounded))
                             .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 78)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                         Text("W")
                             .font(.headline)
                             .foregroundStyle(.secondary)
                     }
 
-                    Slider(
-                        value: Binding(
-                            get: { Double(ftpWatts) },
-                            set: { ftpWatts = Int(($0 / 5.0).rounded()) * 5 }
-                        ),
-                        in: 80...450,
-                        step: 5
-                    )
-                    .tint(TriTheme.electricCyan)
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(max(60, min(500, ftpWatts))) },
+                                set: { ftpWatts = Int($0.rounded()) }
+                            ),
+                            in: 80...450,
+                            step: 1
+                        )
+                        .tint(TriTheme.electricCyan)
+
+                        Stepper("", value: $ftpWatts, in: 60...500, step: 1)
+                            .labelsHidden()
+                    }
 
                     // Live Z1-Z5 Zone Preview Strip
                     HStack(spacing: 4) {
@@ -685,7 +715,8 @@ public struct OnboardingFlowView: View {
     private func loadInitialValues() {
         unitSystem = store.settings.unitSystem
         language = store.settings.language
-        name = store.settings.name
+        firstName = store.settings.firstName
+        lastName = store.settings.lastName
         birthday = store.settings.birthday ?? AthleteSettings.defaultBirthday(ageYears: store.settings.age)
         let fi = UnitSystem.feetAndInches(fromCm: store.settings.heightCm)
         heightFeet = fi.feet
@@ -694,7 +725,6 @@ public struct OnboardingFlowView: View {
         biologicalSex = store.settings.biologicalSex
         displayWeight = unitSystem.formatWeight(kilograms: store.settings.weightKg).rounded()
         ftpWatts = store.settings.ftpWatts
-        restingHR = store.settings.restingHeartRate
         stravaClientID = store.stravaService.clientID
         stravaClientSecret = store.stravaService.clientSecret
         autoSyncStrava = store.settings.autoSyncStrava
@@ -729,10 +759,9 @@ public struct OnboardingFlowView: View {
                 displayWeight = unitSystem.formatWeight(kilograms: kg).rounded()
             }
             if let ftp = profile.ftpWatts { ftpWatts = ftp }
-            if let rhr = profile.restingHeartRate { restingHR = rhr }
             if let sex = profile.biologicalSex { biologicalSex = sex }
 
-            importedFields = profile.importedFieldNames
+            importedFields = profile.importedFieldNames.filter { $0 != "Resting HR" }
             healthImportStatus = importedFields.isEmpty
                 ? "Authorized Apple Health — enter any missing fields below."
                 : "Imported: \(importedFields.joined(separator: " • "))"
@@ -746,14 +775,24 @@ public struct OnboardingFlowView: View {
         updated.hasCompletedOnboarding = true
         updated.unitSystem = unitSystem
         updated.language = language
-        updated.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.firstName = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.lastName = lastName.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.name = updated.fullName
         updated.birthday = birthday
         updated.age = computedAge
         updated.heightCm = currentHeightCm
         updated.biologicalSex = biologicalSex
-        updated.weightKg = unitSystem.toKilograms(displayWeight: displayWeight)
-        updated.ftpWatts = ftpWatts
-        updated.restingHeartRate = restingHR
+        let newWeightKg = unitSystem.toKilograms(displayWeight: displayWeight)
+        if abs(newWeightKg - updated.weightKg) > 0.2 || updated.weightHistoryKg.isEmpty {
+            updated.recordWeight(kilograms: newWeightKg)
+        } else {
+            updated.weightKg = newWeightKg
+        }
+        if ftpWatts != updated.ftpWatts || updated.ftpHistoryWatts.isEmpty {
+            updated.recordFTP(watts: ftpWatts)
+        } else {
+            updated.ftpWatts = ftpWatts
+        }
         updated.maxHeartRate = AthleteSettings.estimatedMaxHR(age: computedAge)
         updated.autoSyncStrava = autoSyncStrava
         updated.weeklyTargets = WeeklyTrainingTargets(

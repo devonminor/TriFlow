@@ -16,7 +16,11 @@ public struct WorkoutLibraryView: View {
     @State private var importError: String?
     @State private var previewingWorkout: StructuredWorkout?
 
-    public init() {}
+    public let onSelectionComplete: (() -> Void)?
+
+    public init(onSelectionComplete: (() -> Void)? = nil) {
+        self.onSelectionComplete = onSelectionComplete
+    }
 
     private var importedWorkouts: [StructuredWorkout] {
         savedEntities.compactMap { $0.decodeWorkout() }
@@ -24,6 +28,34 @@ public struct WorkoutLibraryView: View {
 
     public var body: some View {
         List {
+            Section("Upload Custom Workout") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Import structured ERG workouts from Zwift (.zwo), TrainingPeaks / Intervals.icu (.erg, .mrc), or JSON.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        isImportingZWO = true
+                    } label: {
+                        Label("Upload Workout File (.zwo, .erg, .mrc)", systemImage: "doc.badge.plus")
+                            .font(.subheadline.bold())
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.vertical, 4)
+            }
+
+            if store.rideEngine.activeWorkout != nil {
+                Section {
+                    Button(role: .destructive) {
+                        store.rideEngine.prepareRide(workout: nil)
+                        onSelectionComplete?()
+                    } label: {
+                        Label("Clear Active Workout (Switch to Free / Route SIM)", systemImage: "xmark.circle")
+                    }
+                }
+            }
+
             Section("Quick ERG Hold (Instant Target Power)") {
                 VStack(alignment: .leading, spacing: 12) {
                     Stepper("Target Power: \(quickWatts) W", value: $quickWatts, in: 60...600, step: 5)
@@ -33,6 +65,7 @@ public struct WorkoutLibraryView: View {
                         store.rideEngine.manualERGTargetWatts = quickWatts
                         store.rideEngine.startRide(workout: quick, mode: .erg)
                         store.selectedTab = .ride
+                        onSelectionComplete?()
                     } label: {
                         Label("Ride \(quickWatts)W in ERG Mode", systemImage: "bolt.fill")
                             .frame(maxWidth: .infinity)
@@ -43,7 +76,7 @@ public struct WorkoutLibraryView: View {
             }
 
             if !importedWorkouts.isEmpty {
-                Section("Imported .zwo Workouts") {
+                Section("My Uploaded Workouts") {
                     ForEach(importedWorkouts) { workout in
                         workoutRow(workout)
                     }
@@ -62,7 +95,7 @@ public struct WorkoutLibraryView: View {
                 Button {
                     isImportingZWO = true
                 } label: {
-                    Label("Import .zwo", systemImage: "square.and.arrow.down")
+                    Label("Upload", systemImage: "square.and.arrow.down")
                 }
             }
         }
@@ -73,20 +106,24 @@ public struct WorkoutLibraryView: View {
                 onStartRide: {
                     store.rideEngine.startRide(workout: workout, mode: .erg)
                     store.selectedTab = .ride
+                    onSelectionComplete?()
                 },
                 onLoadInCockpit: {
                     store.rideEngine.prepareRide(workout: workout)
                     store.selectedTab = .ride
+                    onSelectionComplete?()
                 }
             )
-            .frame(minWidth: 420, minHeight: 540)
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 560)
+            #endif
         }
         .fileImporter(
             isPresented: $isImportingZWO,
-            allowedContentTypes: [UTType.xml, UTType(filenameExtension: "zwo") ?? .xml],
+            allowedContentTypes: [.item],
             allowsMultipleSelection: false
         ) { result in
-            handleZWOImport(result)
+            handleWorkoutImport(result)
         }
         .alert("Import Error", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -135,7 +172,7 @@ public struct WorkoutLibraryView: View {
         }
     }
 
-    private func handleZWOImport(_ result: Result<[URL], Error>) {
+    private func handleWorkoutImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
@@ -143,10 +180,15 @@ public struct WorkoutLibraryView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
                 let data = try Data(contentsOf: url)
-                let workout = try ZWOParser.parse(data: data)
+                let workout = try WorkoutFileImporter.importWorkout(
+                    data: data,
+                    fileName: url.lastPathComponent,
+                    athleteFTPWatts: store.settings.ftpWatts
+                )
                 modelContext.insert(SavedWorkoutEntity(workout: workout))
                 try? modelContext.save()
-                store.showToast("Imported \"\(workout.title)\"")
+                store.showToast("Uploaded \"\(workout.title)\" (\(workout.steps.count) steps)")
+                previewingWorkout = workout
             } catch {
                 importError = error.localizedDescription
             }
