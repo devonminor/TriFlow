@@ -173,4 +173,40 @@ final class TriCoreTests: XCTestCase {
         let refNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 22))!
         XCTAssertEqual(AthleteSettings.age(fromBirthday: dob, now: refNow), 26)
     }
+
+    // MARK: - Road-Only Built-In Courses Tests
+
+    func testProspectParkAndCentralParkRoadCourses() {
+        guard let prospect = RouteCourse.builtInCourses.first(where: { $0.name.contains("Prospect Park") }) else {
+            XCTFail("Missing Prospect Park Loop built-in course")
+            return
+        }
+        XCTAssertTrue(prospect.isRealWorldGPX)
+        let miles = UnitSystem.imperial.formatDistance(meters: prospect.totalDistanceMeters)
+        XCTAssertGreaterThan(miles, 3.2)
+        XCTAssertLessThan(miles, 3.8)
+        XCTAssertGreaterThan(prospect.totalElevationGainMeters, 25.0)
+        XCTAssertGreaterThan(prospect.points.count, 100)
+
+        // Closed loop start & end coincide
+        if let first = prospect.points.first, let last = prospect.points.last {
+            XCTAssertEqual(first.latitude, last.latitude, accuracy: 0.0005)
+            XCTAssertEqual(first.longitude, last.longitude, accuracy: 0.0005)
+        }
+
+        // Verify no track point enters Prospect Park Lake center bounding box
+        for pt in prospect.points {
+            let insideLakeCore = (pt.latitude > 40.6525 && pt.latitude < 40.6578 && pt.longitude > -73.9720 && pt.longitude < -73.9655)
+            XCTAssertFalse(insideLakeCore, "Prospect Park road point entered Prospect Park Lake: \(pt.latitude), \(pt.longitude)")
+        }
+
+        guard let central = RouteCourse.builtInCourses.first(where: { $0.name.contains("Central Park") }) else {
+            XCTFail("Missing Central Park Loop built-in course")
+            return
+        }
+        let cpMiles = UnitSystem.imperial.formatDistance(meters: central.totalDistanceMeters)
+        XCTAssertGreaterThan(cpMiles, 5.4)
+        XCTAssertLessThan(cpMiles, 6.4)
+    }
 }
+

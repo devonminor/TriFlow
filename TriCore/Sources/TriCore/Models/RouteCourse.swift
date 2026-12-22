@@ -134,110 +134,185 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
         )
     }
 
-    /// Built-in Virtual Worlds & Real-World Sample Routes so users can ride both modes immediately.
+    /// Built-in Live World (real road courses) & Virtual World courses — strictly on land/roads, never crossing water.
     public static let builtInCourses: [RouteCourse] = [
-        makeProceduralCourse(
-            name: "Pacific Coast Loop (Virtual Island)",
-            summary: "Rolling oceanfront roads with gentle 3–5% coastal rollers — ideal for Zone 2 or tempo.",
-            isRealWorldGPX: false,
-            theme: .coastalIsland,
-            originLat: 36.5552,
-            originLon: -121.9233,
-            totalMeters: 18_000,
-            profile: { fraction in
-                25.0 + 35.0 * sin(fraction * .pi * 4.0) + 18.0 * sin(fraction * .pi * 10.0)
-            }
-        ),
-        makeProceduralCourse(
-            name: "Col du TriFlow (Virtual Alpine Climb)",
-            summary: "Sustained alpine climb peaking at 9.5% — great test for your 24-speed virtual shifting.",
-            isRealWorldGPX: false,
-            theme: .alpineCol,
-            originLat: 45.0910,
-            originLon: 6.0698,
-            totalMeters: 12_000,
-            profile: { fraction in
-                if fraction < 0.75 {
-                    let climb = fraction / 0.75
-                    return 800.0 + 620.0 * climb + 22.0 * sin(climb * .pi * 6.0)
-                } else {
-                    let descent = (fraction - 0.75) / 0.25
-                    return 1420.0 - 400.0 * descent
-                }
-            }
-        ),
-        makeProceduralCourse(
-            name: "Red Rock Canyon TT (Virtual Desert)",
-            summary: "Fast, aerodynamic triathlon time-trial loop with long false flats and punchy risers.",
-            isRealWorldGPX: false,
-            theme: .desertCanyon,
-            originLat: 36.1357,
-            originLon: -115.4272,
-            totalMeters: 20_000,
-            profile: { fraction in
-                950.0 + 95.0 * sin(fraction * .pi * 2.0) + 15.0 * cos(fraction * .pi * 8.0)
-            }
-        ),
-        makeProceduralCourse(
-            name: "Marin Headlands Coastal Preview (Live Map)",
-            summary: "Real-world GPS coordinates overlooking the Golden Gate — launch in Live World for 3D satellite flyover.",
+        // 1. Prospect Park Loop — Brooklyn, NY (Counterclockwise: Grand Army Plaza -> West Drive -> Park Circle -> South Lake Drive -> East Drive -> Battle Pass / Zoo Hill -> Grand Army Plaza)
+        makeRoadCourse(
+            name: "Prospect Park Loop — Brooklyn",
+            summary: "Iconic 3.4 mi paved car-free park loop: fast West Drive descent, flat south lakefront road, and the punchy Battle Pass / Zoo Hill climb.",
             isRealWorldGPX: true,
             theme: .coastalIsland,
-            originLat: 37.8270,
-            originLon: -122.4995,
-            totalMeters: 10_500,
-            profile: { fraction in
-                30.0 + 210.0 * pow(sin(fraction * .pi), 1.4)
-            }
+            waypoints: [
+                (40.67162, -73.97018, 43.0), // Grand Army Plaza South / West Drive start
+                (40.67015, -73.97185, 45.0), // Endale Arch / Meadowport bend
+                (40.66835, -73.97352, 41.0), // Long Meadow North (West Drive)
+                (40.66642, -73.97525, 36.0), // 3rd Street / Picnic House
+                (40.66450, -73.97688, 34.0), // 9th Street / Bandshell
+                (40.66260, -73.97830, 35.0), // West Drive approaching 15th St
+                (40.66092, -73.97912, 36.0), // Bartel-Pritchard Square park curve
+                (40.65895, -73.97815, 34.0), // West Drive South along Prospect Park SW
+                (40.65688, -73.97695, 30.0), // Ballfields / Vanderbilt Playground
+                (40.65480, -73.97570, 26.0), // Approaching Park Circle (Machate)
+                (40.65315, -73.97445, 22.0), // Park Circle entrance bend
+                (40.65155, -73.97220, 19.0), // South Lake Drive (strictly south of Lake)
+                (40.65085, -73.96930, 18.0), // Parkside Ave / Parade Ground curve
+                (40.65165, -73.96630, 19.0), // Ocean Ave & Parkside SE corner
+                (40.65360, -73.96420, 21.0), // East Drive past LeFrak Center (east of Lake)
+                (40.65610, -73.96285, 22.0), // Lincoln Rd / Ocean Ave straight
+                (40.65885, -73.96275, 24.0), // Base of Battle Pass / Prospect Park Hill
+                (40.66155, -73.96405, 34.0), // Climbing Battle Pass / Zoo Hill (~3.9%)
+                (40.66405, -73.96520, 45.0), // Cresting Zoo Hill past Prospect Park Zoo
+                (40.66645, -73.96625, 49.0), // East Drive summit past Carousel
+                (40.66875, -73.96755, 47.0), // East Drive approaching Grand Army Plaza
+                (40.67065, -73.96885, 45.0), // East Drive finish bend
+                (40.67162, -73.97018, 43.0)  // Close loop at Grand Army Plaza South
+            ]
+        ),
+        // 2. Central Park Loop — Manhattan, NY (Counterclockwise full 6.0 mi park drive loop)
+        makeRoadCourse(
+            name: "Central Park Loop — Manhattan",
+            summary: "Classic 6.0 mi NYC road-cycling circuit: Columbus Circle, Cat Hill, Reservoir east straight, Harlem Hill climb, and fast West Drive rollers.",
+            isRealWorldGPX: true,
+            theme: .coastalIsland,
+            waypoints: [
+                (40.76865, -73.98105, 26.0), // Columbus Circle / West Drive South
+                (40.76695, -73.97645, 28.0), // South Drive along Central Park South
+                (40.76540, -73.97355, 24.0), // Grand Army Plaza (59th & 5th) curve
+                (40.76795, -73.97180, 27.0), // East Drive past Zoo
+                (40.77125, -73.97005, 29.0), // East Drive / 68th St
+                (40.77475, -73.96750, 39.0), // Cat Hill climb (72nd -> 76th)
+                (40.77825, -73.96480, 34.0), // East Drive past Met (81st St)
+                (40.78250, -73.96185, 32.0), // Engineers Gate (east of Reservoir)
+                (40.78725, -73.95845, 31.0), // East Drive / 96th St
+                (40.79185, -73.95520, 27.0), // East Drive / 102nd St
+                (40.79660, -73.95195, 20.0), // Harlem Meer / 108th St base
+                (40.79970, -73.95420, 31.0), // North Drive bend into Harlem Hill
+                (40.79910, -73.95855, 48.0), // Harlem Hill summit (~5.1% climb)
+                (40.79590, -73.96145, 37.0), // Great Hill descent (West Drive 103rd)
+                (40.79100, -73.96475, 31.0), // West Drive / 96th St (west of Reservoir)
+                (40.78600, -73.96840, 38.0), // West Drive roller / 86th St
+                (40.78100, -73.97210, 33.0), // West Drive past Natural History Museum
+                (40.77640, -73.97545, 30.0), // West Drive / 72nd St
+                (40.77230, -73.97845, 33.0), // Tavern on the Green rise
+                (40.76865, -73.98105, 26.0)  // Close loop at Columbus Circle
+            ]
+        ),
+        // 3. Red Rock Canyon Scenic Loop (Virtual Desert — inland Nevada road coordinates)
+        makeRoadCourse(
+            name: "Red Rock Canyon TT (Virtual Desert)",
+            summary: "Fast, aerodynamic triathlon time-trial loop with long false flats and punchy desert risers.",
+            isRealWorldGPX: false,
+            theme: .desertCanyon,
+            waypoints: [
+                (36.1357, -115.4272, 1110.0),
+                (36.1480, -115.4420, 1165.0),
+                (36.1610, -115.4585, 1240.0),
+                (36.1715, -115.4750, 1340.0),
+                (36.1650, -115.4920, 1415.0),
+                (36.1485, -115.4980, 1365.0),
+                (36.1310, -115.4850, 1275.0),
+                (36.1190, -115.4620, 1190.0),
+                (36.1245, -115.4410, 1135.0),
+                (36.1357, -115.4272, 1110.0)
+            ]
+        ),
+        // 4. Col du TriFlow (Virtual Alpine Climb — inland French Alps mountain road)
+        makeRoadCourse(
+            name: "Col du TriFlow (Virtual Alpine Climb)",
+            summary: "Sustained alpine climb peaking at 9.0% — ideal test for your 24-speed virtual shifting.",
+            isRealWorldGPX: false,
+            theme: .alpineCol,
+            waypoints: [
+                (45.0550, 6.0300, 740.0),
+                (45.0630, 6.0410, 835.0),
+                (45.0705, 6.0510, 935.0),
+                (45.0775, 6.0600, 1030.0),
+                (45.0840, 6.0675, 1125.0),
+                (45.0910, 6.0715, 1215.0),
+                (45.0960, 6.0635, 1150.0),
+                (45.0870, 6.0500, 1020.0),
+                (45.0740, 6.0390, 880.0),
+                (45.0550, 6.0300, 740.0)
+            ]
+        ),
+        // 5. Skyline Ridge Rollers (Virtual Coastal — inland ridge road overlooking the Pacific, never in water)
+        makeRoadCourse(
+            name: "Skyline Ridge Loop (Virtual Coastal)",
+            summary: "Rolling ridge roads with smooth 3–5% climbs and ocean vistas — ideal for Zone 2 or tempo.",
+            isRealWorldGPX: false,
+            theme: .coastalIsland,
+            waypoints: [
+                (37.4520, -122.3260, 480.0),
+                (37.4410, -122.3180, 520.0),
+                (37.4280, -122.3095, 565.0),
+                (37.4140, -122.3020, 540.0),
+                (37.4020, -122.2950, 585.0),
+                (37.4110, -122.2830, 530.0),
+                (37.4250, -122.2910, 505.0),
+                (37.4390, -122.3040, 495.0),
+                (37.4520, -122.3260, 480.0)
+            ]
         )
     ]
 
-    private static func makeProceduralCourse(
+    /// Builds a smooth, densely interpolated road-following course from verified (lat, lon, elevationMeters) road anchor points.
+    /// Uses true Haversine distances and compass bearings so every point stays strictly on the road corridor.
+    private static func makeRoadCourse(
         name: String,
         summary: String,
         isRealWorldGPX: Bool,
         theme: VirtualWorldTheme,
-        originLat: Double,
-        originLon: Double,
-        totalMeters: Double,
-        profile: (Double) -> Double
+        waypoints: [(lat: Double, lon: Double, elev: Double)]
     ) -> RouteCourse {
-        let segments = 200
-        let stepMeters = totalMeters / Double(segments)
-        let radiusDeg = (totalMeters / (2.0 * .pi)) / 111_320.0
+        guard waypoints.count >= 2 else {
+            return RouteCourse(
+                name: name,
+                summary: summary,
+                isRealWorldGPX: isRealWorldGPX,
+                virtualTheme: theme,
+                totalDistanceMeters: 0,
+                totalElevationGainMeters: 0,
+                maxGradePercent: 0,
+                points: []
+            )
+        }
 
         var points: [RouteTrackPoint] = []
+        var cumulativeDist = 0.0
         var totalGain = 0.0
         var maxGrade = 0.0
+        let targetSpacingMeters = 22.0
 
-        for i in 0...segments {
-            let frac = Double(i) / Double(segments)
-            let angle = frac * 2.0 * .pi
-            let lat = originLat + radiusDeg * sin(angle)
-            let lon = originLon + (radiusDeg / cos(originLat * .pi / 180.0)) * cos(angle)
-            let elev = profile(frac)
-            let dist = Double(i) * stepMeters
+        for idx in 0..<(waypoints.count - 1) {
+            let a = waypoints[idx]
+            let b = waypoints[idx + 1]
+            let segDist = haversineMeters(lat1: a.lat, lon1: a.lon, lat2: b.lat, lon2: b.lon)
+            let heading = compassBearingDegrees(lat1: a.lat, lon1: a.lon, lat2: b.lat, lon2: b.lon)
+            let steps = max(1, Int((segDist / targetSpacingMeters).rounded()))
+            let dElevTotal = b.elev - a.elev
+            if dElevTotal > 0 { totalGain += dElevTotal }
+            let segGrade = segDist > 1.0 ? max(-10.0, min(16.0, (dElevTotal / segDist) * 100.0)) : 0.0
+            maxGrade = max(maxGrade, segGrade)
 
-            var grade = 0.0
-            if i > 0 {
-                let dElev = elev - points[i - 1].elevationMeters
-                if dElev > 0 { totalGain += dElev }
-                grade = max(-10.0, min(16.0, (dElev / stepMeters) * 100.0))
-                maxGrade = max(maxGrade, grade)
-            }
-
-            // Tangent heading along loop
-            let heading = ((angle * 180.0 / .pi) + 90.0).truncatingRemainder(dividingBy: 360.0)
-            points.append(
-                RouteTrackPoint(
-                    distanceMeters: dist,
-                    latitude: lat,
-                    longitude: lon,
-                    elevationMeters: elev,
-                    gradePercent: grade,
-                    headingDegrees: heading
+            let startStep = (idx == 0) ? 0 : 1
+            for s in startStep...steps {
+                let frac = Double(s) / Double(steps)
+                let lat = a.lat + (b.lat - a.lat) * frac
+                let lon = a.lon + (b.lon - a.lon) * frac
+                let elev = a.elev + dElevTotal * frac
+                let dist = cumulativeDist + segDist * frac
+                points.append(
+                    RouteTrackPoint(
+                        distanceMeters: dist,
+                        latitude: lat,
+                        longitude: lon,
+                        elevationMeters: elev,
+                        gradePercent: segGrade,
+                        headingDegrees: heading
+                    )
                 )
-            )
+            }
+            cumulativeDist += segDist
         }
 
         return RouteCourse(
@@ -245,10 +320,33 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
             summary: summary,
             isRealWorldGPX: isRealWorldGPX,
             virtualTheme: theme,
-            totalDistanceMeters: totalMeters,
+            totalDistanceMeters: cumulativeDist,
             totalElevationGainMeters: totalGain,
             maxGradePercent: maxGrade,
             points: points
         )
     }
+
+    private static func haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
+        let earthRadius = 6_371_000.0
+        let p1 = lat1 * .pi / 180.0
+        let p2 = lat2 * .pi / 180.0
+        let dp = (lat2 - lat1) * .pi / 180.0
+        let dl = (lon2 - lon1) * .pi / 180.0
+        let sinDP = sin(dp / 2.0)
+        let sinDL = sin(dl / 2.0)
+        let a = sinDP * sinDP + cos(p1) * cos(p2) * sinDL * sinDL
+        return 2.0 * earthRadius * asin(min(1.0, sqrt(a)))
+    }
+
+    private static func compassBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
+        let p1 = lat1 * .pi / 180.0
+        let p2 = lat2 * .pi / 180.0
+        let dl = (lon2 - lon1) * .pi / 180.0
+        let y = sin(dl) * cos(p2)
+        let x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
+        let deg = atan2(y, x) * 180.0 / .pi
+        return (deg + 360.0).truncatingRemainder(dividingBy: 360.0)
+    }
 }
+

@@ -62,6 +62,7 @@ public final class RideSessionEngine: ObservableObject {
         self.sensorManager = sensorManager
         self.settings = settings
         self.activeRoute = defaultRoute
+        self.worldMode = defaultRoute.isRealWorldGPX ? .liveMap3D : .virtual3D
         self.virtualGear = settings.virtualShifting.startGear
 
         sensorManager.controllerActionSubject

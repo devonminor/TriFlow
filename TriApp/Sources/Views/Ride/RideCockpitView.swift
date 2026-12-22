@@ -16,6 +16,7 @@ public struct RideCockpitView: View {
     @State private var showSensorSheet = false
     @State private var showQuickERGAlert = false
     @State private var quickERGInput: String = "180"
+    @State private var liveCameraStyle: LiveWorldCameraStyle = .detailed3D
 
     public init(engine: RideSessionEngine, sensors: SensorManager) {
         self._engine = ObservedObject(wrappedValue: engine)
@@ -39,8 +40,13 @@ public struct RideCockpitView: View {
             worldBackground
                 .ignoresSafeArea(edges: .bottom)
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 topControlBar
+
+                if engine.worldMode == .liveMap3D {
+                    liveCameraStyleBar
+                }
+
                 if let cue = engine.activeCoachCue, engine.isRiding {
                     Text(cue)
                         .font(.subheadline.weight(.semibold))
@@ -121,13 +127,17 @@ public struct RideCockpitView: View {
         case .liveMap3D:
             LiveWorldMapView(
                 route: engine.activeRoute,
-                riderLatitude: engine.telemetry.latitude ?? engine.activeRoute.points.first?.latitude ?? 37.827,
-                riderLongitude: engine.telemetry.longitude ?? engine.activeRoute.points.first?.longitude ?? -122.499,
-                riderHeading: engine.telemetry.headingDegrees ?? 0
+                riderLatitude: engine.telemetry.latitude ?? engine.activeRoute.points.first?.latitude ?? 40.67162,
+                riderLongitude: engine.telemetry.longitude ?? engine.activeRoute.points.first?.longitude ?? -73.97018,
+                riderHeading: engine.telemetry.headingDegrees ?? engine.activeRoute.points.first?.headingDegrees ?? 215,
+                cameraStyle: liveCameraStyle,
+                isRiding: engine.isRiding && !engine.isPaused,
+                cadenceRPM: engine.telemetry.cadenceRPM,
+                gradePercent: engine.telemetry.currentGradePercent
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.45), Color.clear, Color.black.opacity(0.72)],
+                    colors: [Color.black.opacity(0.38), Color.clear, Color.black.opacity(0.68)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -135,6 +145,31 @@ public struct RideCockpitView: View {
             )
         case .dataOnly:
             Color(white: 0.08)
+        }
+    }
+
+    private var liveCameraStyleBar: some View {
+        HStack(spacing: 6) {
+            ForEach(LiveWorldCameraStyle.allCases) { style in
+                let isSelected = (liveCameraStyle == style)
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        liveCameraStyle = style
+                    }
+                } label: {
+                    Label(style.rawValue, systemImage: style.icon)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected ? AnyShapeStyle(Color.cyan.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(isSelected ? .black : .primary)
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
         }
     }
 
