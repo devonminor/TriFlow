@@ -308,7 +308,7 @@ public struct RideSummarySheet: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(TriTheme.electricCyan)
                     Spacer()
-                    Text(ride.routeName)
+                    Text(ride.routeName ?? "Recorded Route")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

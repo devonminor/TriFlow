@@ -976,7 +976,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
     }
 
     /// Generates a cryptographically secure RFC 7636 PKCE verifier (64 URL-safe chars).
-    public static func generateCodeVerifier() -> String {
+    nonisolated public static func generateCodeVerifier() -> String {
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         var bytes = [UInt8](repeating: 0, count: 64)
         for i in bytes.indices { bytes[i] = UInt8.random(in: 0...255) }
@@ -984,7 +984,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
     }
 
     /// Computes S256 Base64URL PKCE challenge from `verifier`.
-    public static func codeChallenge(for verifier: String) -> String {
+    nonisolated public static func codeChallenge(for verifier: String) -> String {
         let hash = SHA256.hash(data: Data(verifier.utf8))
         return Data(hash)
             .base64EncodedString()
