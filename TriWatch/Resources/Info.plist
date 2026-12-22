@@ -13,6 +13,6 @@
 		<string>workout-processing</string>
 	</array>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.triflow.app</string>
+	<string>com.devonminor.triflow</string>
 </dict>
 </plist>

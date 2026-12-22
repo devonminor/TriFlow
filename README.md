@@ -38,7 +38,7 @@ TriFlow is a native SwiftUI multiplatform training app built for **Wahoo KICKR C
    ```
 3. In Xcode → **Signing & Capabilities** (for both `TriFlow` and `TriFlowWatch`):
    - Select your **Apple Developer Team**
-   - Change the Bundle Identifier prefix if `com.triflow.app` is already taken (e.g., `com.<yourname>.triflow`, and update `WKCompanionAppBundleIdentifier` in `TriWatch/Resources/Info.plist` to match).
+   - Bundle Identifiers are already configured as `com.devonminor.triflow` (iOS/macOS) and `com.devonminor.triflow.watchkitapp` (watchOS).
 4. Select your **iPhone** (USB or Wi-Fi) or **My Mac** as the run destination and press **`⌘R`**!
    - Installing on your iPhone automatically offers `TriFlowWatch` on your paired Apple Watch.
    - No bike nearby yet? Tap **Sensors → Built-in Trainer & Polar H10 Simulator** (or just tap **Start Ride**) to test all 3D worlds, ERG overrides, virtual gears, Effort Rating, Apple Health, and Strava immediately.
@@ -46,7 +46,7 @@ TriFlow is a native SwiftUI multiplatform training app built for **Wahoo KICKR C
 ### Option 2 — Automated Apple TestFlight Upload (via GitHub Actions `macos-15`)
 1. Push this repository to GitHub (private or public).
 2. In **App Store Connect → Users & Access → Integrations → App Store Connect API**, create a Key with **App Manager** role and download the `.p8` file.
-3. Create the app record in App Store Connect matching your Bundle ID (e.g., `com.<yourname>.triflow`).
+3. Create the app record in App Store Connect with Bundle ID `com.devonminor.triflow` (and register `com.devonminor.triflow.watchkitapp` for the Watch companion).
 4. Add these 4 Repository Secrets in GitHub (`Settings → Secrets and variables → Actions`):
    - `APPLE_TEAM_ID` — your 10-character Apple Developer Team ID
    - `ASC_KEY_ID` — your App Store Connect API Key ID

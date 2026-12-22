@@ -3,7 +3,7 @@ import Security
 
 /// Lightweight Apple Keychain wrapper (iOS, macOS, watchOS) for storing Strava OAuth tokens & API credentials securely.
 public enum KeychainStore {
-    private static let service = "com.triflow.app.secrets"
+    private static let service = "com.devonminor.triflow.secrets"
 
     public static func save(_ value: String, forKey key: String) {
         guard let data = value.data(using: .utf8) else { return }

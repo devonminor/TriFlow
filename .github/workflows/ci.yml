@@ -1,0 +1,47 @@
+name: Xcode Build & Unit Tests (iOS, macOS, watchOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Run TriCore Swift Package Unit Tests
+        working-directory: TriCore
+        run: swift test
+
+      - name: Build TriFlow (iOS Simulator)
+        run: |
+          xcodebuild build \
+            -project TriFlow.xcodeproj \
+            -scheme TriFlow \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build TriFlow (macOS)
+        run: |
+          xcodebuild build \
+            -project TriFlow.xcodeproj \
+            -scheme TriFlow \
+            -destination "generic/platform=macOS" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build TriFlowWatch (watchOS Simulator)
+        run: |
+          xcodebuild build \
+            -project TriFlow.xcodeproj \
+            -scheme TriFlowWatch \
+            -destination "generic/platform=watchOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO
