@@ -25,6 +25,7 @@ public enum UnitSystem: String, Codable, CaseIterable, Identifiable, Sendable {
     public var speedSymbol: String { self == .imperial ? "mph" : "km/h" }
     public var elevationSymbol: String { self == .imperial ? "ft" : "m" }
     public var weightSymbol: String { self == .imperial ? "lb" : "kg" }
+    public var heightSymbol: String { self == .imperial ? "ft/in" : "cm" }
 
     /// Convert meters to display distance (miles or kilometers).
     public func formatDistance(meters: Double) -> Double {
@@ -63,6 +64,28 @@ public enum UnitSystem: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .imperial: return displayWeight / 2.20462262
         case .metric: return displayWeight
+        }
+    }
+
+    /// Convert height in centimeters to (feet, inches).
+    public static func feetAndInches(fromCm cm: Double) -> (feet: Int, inches: Int) {
+        let totalInches = Int((cm / 2.54).rounded())
+        return (totalInches / 12, totalInches % 12)
+    }
+
+    /// Convert (feet, inches) back to centimeters.
+    public static func cm(feet: Int, inches: Int) -> Double {
+        Double(feet * 12 + inches) * 2.54
+    }
+
+    /// Human-readable formatted height string (`5' 10"` or `178 cm`).
+    public func formatHeight(cm: Double) -> String {
+        switch self {
+        case .imperial:
+            let fi = Self.feetAndInches(fromCm: cm)
+            return "\(fi.feet)' \(fi.inches)\""
+        case .metric:
+            return "\(Int(cm.rounded())) cm"
         }
     }
 }
@@ -149,11 +172,18 @@ public struct VirtualShiftingConfig: Codable, Equatable, Sendable {
     }
 }
 
-/// Core athlete profile and app preferences.
+/// Core athlete profile and app preferences (backward-compatible Codable).
 public struct AthleteSettings: Codable, Equatable, Sendable {
     public var hasCompletedOnboarding: Bool
     public var name: String
+    /// Full date of birth (synced from Apple Health or picked in onboarding).
+    public var birthday: Date?
+    /// Cached/fallback age in years (automatically derived from `birthday` when set).
     public var age: Int
+    /// Rider height in centimeters (default 177.8 cm = 5' 10").
+    public var heightCm: Double
+    /// Optional biological sex from Apple Health ("male", "female", "other").
+    public var biologicalSex: String?
     public var unitSystem: UnitSystem
     public var language: AppLanguage
     /// Rider body mass in kilograms (stored internally in SI; displayed in lb/kg).
@@ -179,16 +209,34 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     /// Auto-upload finished rides to Strava when connected.
     public var autoSyncStrava: Bool
 
+    /// Effective current age in years (derived from `birthday` if present).
+    public var computedAge: Int {
+        guard let birthday else { return age }
+        return Self.age(fromBirthday: birthday)
+    }
+
+    public static func age(fromBirthday birthday: Date, now: Date = Date()) -> Int {
+        let years = Calendar.current.dateComponents([.year], from: birthday, to: now).year ?? 30
+        return max(10, min(110, years))
+    }
+
+    public static func defaultBirthday(ageYears: Int = 26) -> Date {
+        Calendar.current.date(byAdding: .year, value: -ageYears, to: Date()) ?? Date()
+    }
+
     public init(
         hasCompletedOnboarding: Bool = false,
         name: String = "",
-        age: Int = 30,
+        birthday: Date? = nil,
+        age: Int = 26,
+        heightCm: Double = 177.8, // 5' 10"
+        biologicalSex: String? = nil,
         unitSystem: UnitSystem = .imperial,
         language: AppLanguage = .system,
         weightKg: Double = 77.11, // ~170 lb
         bikeWeightKg: Double = 8.5, // ~18.7 lb
         ftpWatts: Int = 220,
-        maxHeartRate: Int = 187,
+        maxHeartRate: Int = 190,
         restingHeartRate: Int = 52,
         autoPauseEnabled: Bool = true,
         ergRecoveryGuardEnabled: Bool = true,
@@ -200,7 +248,10 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.name = name
-        self.age = age
+        self.birthday = birthday
+        self.age = birthday.map { Self.age(fromBirthday: $0) } ?? age
+        self.heightCm = heightCm
+        self.biologicalSex = biologicalSex
         self.unitSystem = unitSystem
         self.language = language
         self.weightKg = weightKg
@@ -215,6 +266,33 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.weeklyTargets = weeklyTargets
         self.autoSyncHealthKit = autoSyncHealthKit
         self.autoSyncStrava = autoSyncStrava
+    }
+
+    /// Backward-compatible decoder so existing TestFlight builds upgrade without losing saved settings.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AthleteSettings()
+        self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? defaults.hasCompletedOnboarding
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? defaults.name
+        self.birthday = try c.decodeIfPresent(Date.self, forKey: .birthday)
+        let decodedAge = try c.decodeIfPresent(Int.self, forKey: .age) ?? defaults.age
+        self.age = self.birthday.map { Self.age(fromBirthday: $0) } ?? decodedAge
+        self.heightCm = try c.decodeIfPresent(Double.self, forKey: .heightCm) ?? defaults.heightCm
+        self.biologicalSex = try c.decodeIfPresent(String.self, forKey: .biologicalSex)
+        self.unitSystem = try c.decodeIfPresent(UnitSystem.self, forKey: .unitSystem) ?? defaults.unitSystem
+        self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
+        self.weightKg = try c.decodeIfPresent(Double.self, forKey: .weightKg) ?? defaults.weightKg
+        self.bikeWeightKg = try c.decodeIfPresent(Double.self, forKey: .bikeWeightKg) ?? defaults.bikeWeightKg
+        self.ftpWatts = try c.decodeIfPresent(Int.self, forKey: .ftpWatts) ?? defaults.ftpWatts
+        self.maxHeartRate = try c.decodeIfPresent(Int.self, forKey: .maxHeartRate) ?? defaults.maxHeartRate
+        self.restingHeartRate = try c.decodeIfPresent(Int.self, forKey: .restingHeartRate) ?? defaults.restingHeartRate
+        self.autoPauseEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPauseEnabled) ?? defaults.autoPauseEnabled
+        self.ergRecoveryGuardEnabled = try c.decodeIfPresent(Bool.self, forKey: .ergRecoveryGuardEnabled) ?? defaults.ergRecoveryGuardEnabled
+        self.threeSecondPowerSmoothing = try c.decodeIfPresent(Bool.self, forKey: .threeSecondPowerSmoothing) ?? defaults.threeSecondPowerSmoothing
+        self.virtualShifting = try c.decodeIfPresent(VirtualShiftingConfig.self, forKey: .virtualShifting) ?? defaults.virtualShifting
+        self.weeklyTargets = try c.decodeIfPresent(WeeklyTrainingTargets.self, forKey: .weeklyTargets) ?? defaults.weeklyTargets
+        self.autoSyncHealthKit = try c.decodeIfPresent(Bool.self, forKey: .autoSyncHealthKit) ?? defaults.autoSyncHealthKit
+        self.autoSyncStrava = try c.decodeIfPresent(Bool.self, forKey: .autoSyncStrava) ?? defaults.autoSyncStrava
     }
 
     /// Tanaka formula for estimated max HR from age.

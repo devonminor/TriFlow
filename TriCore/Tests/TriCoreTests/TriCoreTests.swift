@@ -152,11 +152,25 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(actualCRC, expectedCRC)
     }
 
-    // MARK: - Imperial Default Units Test
+    // MARK: - Imperial Default Units, Height & Birthday Tests
 
-    func testImperialDefaults() {
+    func testImperialDefaultsAndHeightConversion() {
         let settings = AthleteSettings()
         XCTAssertEqual(settings.unitSystem, .imperial)
         XCTAssertEqual(settings.unitSystem.formatDistance(meters: 1609.344), 1.0, accuracy: 0.001)
+
+        let cm = UnitSystem.cm(feet: 5, inches: 10)
+        XCTAssertEqual(cm, 177.8, accuracy: 0.01)
+        let fi = UnitSystem.feetAndInches(fromCm: cm)
+        XCTAssertEqual(fi.feet, 5)
+        XCTAssertEqual(fi.inches, 10)
+        XCTAssertEqual(UnitSystem.imperial.formatHeight(cm: cm), "5' 10\"")
+    }
+
+    func testBirthdayAgeComputation() {
+        let cal = Calendar(identifier: .gregorian)
+        let dob = cal.date(from: DateComponents(year: 2000, month: 6, day: 15))!
+        let refNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 22))!
+        XCTAssertEqual(AthleteSettings.age(fromBirthday: dob, now: refNow), 26)
     }
 }

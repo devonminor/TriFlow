@@ -57,6 +57,8 @@ public struct MainNavigationView: View {
     @ViewBuilder
     private func sectionView(_ section: TriFlowStore.AppSection) -> some View {
         switch section {
+        case .dashboard:
+            TriathlonDashboardView()
         case .ride:
             RideCockpitView(engine: store.rideEngine, sensors: store.sensorManager)
                 #if os(iOS)
@@ -66,8 +68,6 @@ public struct MainNavigationView: View {
             WorkoutLibraryView()
         case .routes:
             RouteLibraryView()
-        case .history:
-            RideHistoryView()
         case .settings:
             SettingsView(strava: store.stravaService)
         }

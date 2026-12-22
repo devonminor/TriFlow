@@ -19,10 +19,49 @@ public struct SettingsView: View {
         Form {
             Section("Athlete Profile") {
                 TextField("Name", text: $store.settings.name)
-                Stepper("Age: \(store.settings.age)", value: $store.settings.age, in: 14...90)
-                Stepper("Cycling FTP: \(store.settings.ftpWatts) W", value: $store.settings.ftpWatts, in: 80...500, step: 5)
-                Stepper("Max Heart Rate: \(store.settings.maxHeartRate) bpm", value: $store.settings.maxHeartRate, in: 120...220)
-                Stepper("Resting Heart Rate: \(store.settings.restingHeartRate) bpm", value: $store.settings.restingHeartRate, in: 35...100)
+                DatePicker(
+                    "Birthday",
+                    selection: Binding(
+                        get: { store.settings.birthday ?? AthleteSettings.defaultBirthday(ageYears: store.settings.age) },
+                        set: { newDate in
+                            store.settings.birthday = newDate
+                            store.settings.age = AthleteSettings.age(fromBirthday: newDate)
+                        }
+                    ),
+                    in: ...Date(),
+                    displayedComponents: .date
+                )
+                LabeledContent("Age", value: "\(store.settings.computedAge)")
+
+                if store.settings.unitSystem == .imperial {
+                    let fi = UnitSystem.feetAndInches(fromCm: store.settings.heightCm)
+                    HStack {
+                        Text("Height")
+                        Spacer()
+                        Picker("Feet", selection: Binding(
+                            get: { fi.feet },
+                            set: { store.settings.heightCm = UnitSystem.cm(feet: $0, inches: fi.inches) }
+                        )) {
+                            ForEach(4...7, id: \.self) { Text("\($0) ft").tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        Picker("Inches", selection: Binding(
+                            get: { fi.inches },
+                            set: { store.settings.heightCm = UnitSystem.cm(feet: fi.feet, inches: $0) }
+                        )) {
+                            ForEach(0...11, id: \.self) { Text("\($0) in").tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                } else {
+                    Stepper(
+                        "Height: \(Int(store.settings.heightCm.rounded())) cm",
+                        value: $store.settings.heightCm,
+                        in: 120...230,
+                        step: 1
+                    )
+                }
+
                 HStack {
                     Text("Weight (\(store.settings.unitSystem.weightSymbol))")
                     Spacer()
@@ -36,6 +75,35 @@ public struct SettingsView: View {
                         in: 40...350,
                         step: 1
                     )
+                }
+
+                Stepper("Cycling FTP: \(store.settings.ftpWatts) W", value: $store.settings.ftpWatts, in: 80...500, step: 5)
+                Stepper("Max Heart Rate: \(store.settings.maxHeartRate) bpm", value: $store.settings.maxHeartRate, in: 120...220)
+                Stepper("Resting Heart Rate: \(store.settings.restingHeartRate) bpm", value: $store.settings.restingHeartRate, in: 35...100)
+
+                if store.healthKitService.isAvailableOnThisDevice {
+                    Button {
+                        Task {
+                            do {
+                                let profile = try await store.healthKitService.fetchAthleteProfile()
+                                if let dob = profile.birthday {
+                                    store.settings.birthday = dob
+                                    store.settings.age = AthleteSettings.age(fromBirthday: dob)
+                                }
+                                if let cm = profile.heightCm { store.settings.heightCm = cm }
+                                if let kg = profile.weightKg { store.settings.weightKg = kg }
+                                if let ftp = profile.ftpWatts { store.settings.ftpWatts = ftp }
+                                if let rhr = profile.restingHeartRate { store.settings.restingHeartRate = rhr }
+                                if let sex = profile.biologicalSex { store.settings.biologicalSex = sex }
+                                let names = profile.importedFieldNames
+                                store.showToast(names.isEmpty ? "No Health profile data found" : "Updated from Apple Health: \(names.joined(separator: ", "))")
+                            } catch {
+                                store.showToast(error.localizedDescription)
+                            }
+                        }
+                    } label: {
+                        Label("Pull Latest Profile from Apple Health", systemImage: "heart.fill")
+                    }
                 }
             }
 

@@ -22,24 +22,26 @@ public final class TriFlowStore: ObservableObject {
     public let watchBridge: WatchConnectivityBridge
 
     @Published public var pendingSummaryRide: RideRecord?
-    @Published public var selectedTab: AppSection = .ride
+    @Published public var selectedTab: AppSection = .dashboard
     @Published public var globalToast: String?
+    @Published public var healthWorkouts: [MultiSportSession] = []
+    @Published public var manualSessions: [MultiSportSession] = []
 
     public enum AppSection: String, CaseIterable, Identifiable {
+        case dashboard = "Training"
         case ride = "Ride"
         case workouts = "Workouts"
-        case routes = "Worlds & Routes"
-        case history = "History"
+        case routes = "Routes"
         case settings = "Settings"
 
         public var id: String { rawValue }
 
         public var icon: String {
             switch self {
+            case .dashboard: return "figure.run.circle.fill"
             case .ride: return "bicycle"
             case .workouts: return "bolt.heart.fill"
             case .routes: return "globe.americas.fill"
-            case .history: return "calendar"
             case .settings: return "gearshape.fill"
             }
         }
