@@ -223,14 +223,14 @@ private final class VirtualWorldCoordinator {
         SCNTransaction.commit()
 
         // Advance lane dashes and roadside props based on rider distance
-        let scroll = Float(distanceMeters.truncatingRemainder(dividingBy: 14.0))
+        let scroll = SCNFloat(distanceMeters.truncatingRemainder(dividingBy: 14.0))
         for (i, dash) in dashNodes.enumerated() {
-            dash.position.z = Float(-i * 14) + scroll
+            dash.position.z = SCNFloat(-i * 14) + scroll
         }
 
-        let propScroll = Float(distanceMeters.truncatingRemainder(dividingBy: 330.0))
+        let propScroll = SCNFloat(distanceMeters.truncatingRemainder(dividingBy: 330.0))
         for (i, prop) in sceneryNodes.enumerated() {
-            var z = Float(-i * 11) + propScroll
+            var z = SCNFloat(-i * 11) + propScroll
             if z > 15 { z -= 330 }
             prop.position.z = z
         }
@@ -238,7 +238,7 @@ private final class VirtualWorldCoordinator {
         if let gateNode {
             gateNode.isHidden = !showGate
             if showGate {
-                let gateZ = -Float(90.0 - distanceMeters.truncatingRemainder(dividingBy: 90.0))
+                let gateZ = -SCNFloat(90.0 - distanceMeters.truncatingRemainder(dividingBy: 90.0))
                 gateNode.position.z = gateZ
             }
         }
