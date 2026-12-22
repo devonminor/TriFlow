@@ -17,10 +17,12 @@ targets:
     supportedDestinations: [iOS, macOS]
     sources:
       - path: TriApp/Sources
+      - path: TriApp/Resources/Assets.xcassets
     info:
       path: TriApp/Resources/Info.plist
       properties:
         CFBundleDisplayName: TriFlow
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: com.devonminor.triflow.strava
             CFBundleURLSchemes:
@@ -31,9 +33,19 @@ targets:
         UIBackgroundModes:
           - bluetooth-central
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.devonminor.triflow
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.10"
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -53,10 +65,13 @@ targets:
     platform: watchOS
     sources:
       - path: TriWatch/Sources
+      - path: TriWatch/Resources/Assets.xcassets
     info:
       path: TriWatch/Resources/Info.plist
       properties:
         CFBundleDisplayName: TriFlow
+        ITSAppUsesNonExemptEncryption: false
+        WKApplication: true
         WKCompanionAppBundleIdentifier: com.devonminor.triflow
         NSHealthShareUsageDescription: "TriFlow Watch reads live optical heart rate to compare against your Polar H10 chest strap while riding."
         NSHealthUpdateUsageDescription: "TriFlow Watch runs an active indoor cycling sensor session for live optical heart rate streaming."
@@ -69,6 +84,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.devonminor.triflow.watchkitapp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.10"
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
