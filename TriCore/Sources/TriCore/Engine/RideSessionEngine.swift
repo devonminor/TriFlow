@@ -109,9 +109,14 @@ public final class RideSessionEngine: ObservableObject {
             worldMode = activeRoute.isRealWorldGPX ? .liveMap3D : .virtual3D
         }
 
-        // Auto-enable simulator if no physical trainer is connected yet
+        // Only enable simulated trainer in Debug/TestFlight builds when explicitly toggled ON in Settings.
+        // Release builds NEVER simulate hardware.
         if sensorManager.trainerState == .disconnected {
-            sensorManager.useSimulator = true
+            if BuildSimulationPolicy.isSimulationAllowedInThisBuild && settings.allowSimulatedTrainer {
+                sensorManager.useSimulator = true
+            } else {
+                sensorManager.useSimulator = false
+            }
         }
 
         rideStartDate = Date()

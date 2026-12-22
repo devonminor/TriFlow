@@ -185,6 +185,21 @@ public struct MetricHistoryPoint: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// Controls whether trainer/HR simulation is permitted in the current build.
+/// Strictly disabled in App Store Release builds — allowed ONLY in Debug, Simulator, or TestFlight (`sandboxReceipt`) builds.
+public enum BuildSimulationPolicy {
+    public static var isSimulationAllowedInThisBuild: Bool {
+        #if DEBUG || targetEnvironment(simulator)
+        return true
+        #else
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--visual-capture=") }) {
+            return true
+        }
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }
+}
+
 /// Core athlete profile and app preferences (backward-compatible Codable).
 public struct AthleteSettings: Codable, Equatable, Sendable {
     public var hasCompletedOnboarding: Bool
@@ -228,6 +243,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var autoSyncHealthKit: Bool
     /// Auto-upload finished rides to Strava when connected.
     public var autoSyncStrava: Bool
+    /// Opt-in trainer simulation toggle (only honored in Debug/TestFlight builds; ALWAYS ignored in App Store Release builds).
+    public var allowSimulatedTrainer: Bool
 
     /// Full combined name (`firstName lastName`), falling back to legacy `name`.
     public var fullName: String {
@@ -300,7 +317,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         virtualShifting: VirtualShiftingConfig = VirtualShiftingConfig(),
         weeklyTargets: WeeklyTrainingTargets = WeeklyTrainingTargets(),
         autoSyncHealthKit: Bool = true,
-        autoSyncStrava: Bool = false
+        autoSyncStrava: Bool = false,
+        allowSimulatedTrainer: Bool = false
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         let resolvedFirst: String
@@ -337,6 +355,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.weeklyTargets = weeklyTargets
         self.autoSyncHealthKit = autoSyncHealthKit
         self.autoSyncStrava = autoSyncStrava
+        self.allowSimulatedTrainer = allowSimulatedTrainer
     }
 
     /// Backward-compatible decoder so existing TestFlight builds upgrade without losing saved settings.
@@ -382,6 +401,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.weeklyTargets = try c.decodeIfPresent(WeeklyTrainingTargets.self, forKey: .weeklyTargets) ?? defaults.weeklyTargets
         self.autoSyncHealthKit = try c.decodeIfPresent(Bool.self, forKey: .autoSyncHealthKit) ?? defaults.autoSyncHealthKit
         self.autoSyncStrava = try c.decodeIfPresent(Bool.self, forKey: .autoSyncStrava) ?? defaults.autoSyncStrava
+        self.allowSimulatedTrainer = try c.decodeIfPresent(Bool.self, forKey: .allowSimulatedTrainer) ?? defaults.allowSimulatedTrainer
     }
 
     /// Tanaka formula for estimated max HR from age.

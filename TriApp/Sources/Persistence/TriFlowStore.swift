@@ -12,6 +12,11 @@ public final class TriFlowStore: ObservableObject {
         didSet {
             saveSettings()
             rideEngine.settings = settings
+            if !BuildSimulationPolicy.isSimulationAllowedInThisBuild || !settings.allowSimulatedTrainer {
+                if sensorManager.useSimulator {
+                    sensorManager.useSimulator = false
+                }
+            }
         }
     }
 

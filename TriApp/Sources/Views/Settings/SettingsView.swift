@@ -179,6 +179,16 @@ public struct SettingsView: View {
                 Stepper("Cycling: \(store.settings.weeklyTargets.bikeSessionsPerWeek)× / wk", value: $store.settings.weeklyTargets.bikeSessionsPerWeek, in: 0...7)
             }
 
+            if BuildSimulationPolicy.isSimulationAllowedInThisBuild {
+                Section {
+                    Toggle("Allow Trainer & Polar H10 Simulation", isOn: $store.settings.allowSimulatedTrainer)
+                } header: {
+                    Text("Testing & Simulation (TestFlight)")
+                } footer: {
+                    Text("When OFF, TriFlow connects strictly to your physical Wahoo KICKR CORE II & Polar H10 without simulating watts. This entire option is automatically removed in App Store Release builds.")
+                }
+            }
+
             Section("App") {
                 Button("Re-run Initial Onboarding") {
                     store.settings.hasCompletedOnboarding = false

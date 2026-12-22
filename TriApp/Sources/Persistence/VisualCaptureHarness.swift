@@ -37,7 +37,8 @@ enum VisualCaptureHarness {
                 MetricHistoryPoint(date: now.addingTimeInterval(-86400 * 14), value: 192),
                 MetricHistoryPoint(date: now, value: 196)
             ],
-            maxHeartRate: 189
+            maxHeartRate: 189,
+            allowSimulatedTrainer: true
         )
         settings.weeklyTargets = WeeklyTrainingTargets(
             strengthSessionsPerWeek: 4,

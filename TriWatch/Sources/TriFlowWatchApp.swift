@@ -15,8 +15,8 @@ struct TriFlowWatchApp: App {
 }
 
 /// Three-page Apple Watch ride companion:
-/// 1) Live Ride Telemetry + Polar H10 Chest Strap vs Apple Watch Wrist HR Comparison
-/// 2) Quick ERG / Virtual Shifting / Pause Controls
+/// 1) Idle Start screen (preserves native watchOS wrist-flick dismiss gesture!) OR Live Ride Telemetry + Polar H10 vs Watch HR
+/// 2) Quick ERG / Virtual Shifting / Pause / End Watch Session Controls
 /// 3) Native WatchKit `NowPlayingView` to skip tracks, play/pause, and adjust volume with Digital Crown
 struct WatchRideDashboardView: View {
     @ObservedObject var bridge: WatchConnectivityBridge
@@ -32,25 +32,66 @@ struct WatchRideDashboardView: View {
 
     var body: some View {
         TabView {
-            liveTelemetryPage
+            mainPage
             quickControlsPage
             audioControlPage
         }
         .tabViewStyle(.verticalPage)
         .onAppear {
+            // Wire HR forwarding callback without starting an HKWorkoutSession automatically,
+            // so watchOS wrist-flick / dismiss gestures continue to work normally until you start a workout.
             hrMonitor.onHeartRateUpdate = { bpm in
                 bridge.sendWatchHeartRateToPhone(bpm)
             }
-            Task {
-                await hrMonitor.startMonitoring()
-            }
-        }
-        .onDisappear {
-            hrMonitor.stopMonitoring()
         }
     }
 
-    // MARK: - Page 1: Live Power + Side-by-Side HR Comparison
+    // MARK: - Page 1: Explicit Start Screen OR Live Power + Dual HR Comparison
+
+    @ViewBuilder
+    private var mainPage: some View {
+        if hrMonitor.isMonitoring {
+            liveTelemetryPage
+        } else {
+            idleStartPage
+        }
+    }
+
+    private var idleStartPage: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "bicycle")
+                .font(.title2.bold())
+                .foregroundStyle(.cyan)
+
+            Text("TriFlow")
+                .font(.headline.bold())
+
+            if payload.isRiding {
+                Text("iPhone Ride Active • \(payload.powerWatts)W")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+                    .multilineTextAlignment(.center)
+            } else {
+                Text("Start when you're ready to track wrist HR")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            Button {
+                Task {
+                    await hrMonitor.startMonitoring()
+                }
+            } label: {
+                Label(payload.isRiding ? "Join Ride HR" : "Start Workout", systemImage: "play.fill")
+                    .font(.caption.bold())
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.cyan)
+        }
+        .padding(.horizontal, 6)
+    }
 
     private var liveTelemetryPage: some View {
         VStack(spacing: 6) {
@@ -129,39 +170,63 @@ struct WatchRideDashboardView: View {
         .padding(.horizontal, 4)
     }
 
-    // MARK: - Page 2: Remote ERG & Virtual Shifting Controls
+    // MARK: - Page 2: Remote ERG, Virtual Shifting & Session Controls
 
     private var quickControlsPage: some View {
-        VStack(spacing: 8) {
-            Text("Ride Controls")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(spacing: 8) {
+                Text("Ride Controls")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
 
-            HStack(spacing: 8) {
-                Button("-5W") { bridge.sendCommandToPhone(.ergMinus5) }
-                    .buttonStyle(.bordered)
-                Button("+5W") { bridge.sendCommandToPhone(.ergPlus5) }
-                    .buttonStyle(.bordered)
-            }
-
-            HStack(spacing: 8) {
-                Button("Gear −") { bridge.sendCommandToPhone(.shiftDown) }
-                    .buttonStyle(.bordered)
-                Button("Gear +") { bridge.sendCommandToPhone(.shiftUp) }
-                    .buttonStyle(.bordered)
-            }
-
-            HStack(spacing: 8) {
-                Button("ERG/SIM") { bridge.sendCommandToPhone(.toggleERG) }
-                    .buttonStyle(.bordered)
-                Button(payload.isPaused ? "Resume" : "Pause") {
-                    bridge.sendCommandToPhone(.pauseOrResume)
+                HStack(spacing: 8) {
+                    Button("-5W") { bridge.sendCommandToPhone(.ergMinus5) }
+                        .buttonStyle(.bordered)
+                    Button("+5W") { bridge.sendCommandToPhone(.ergPlus5) }
+                        .buttonStyle(.bordered)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(payload.isPaused ? .green : .orange)
+
+                HStack(spacing: 8) {
+                    Button("Gear −") { bridge.sendCommandToPhone(.shiftDown) }
+                        .buttonStyle(.bordered)
+                    Button("Gear +") { bridge.sendCommandToPhone(.shiftUp) }
+                        .buttonStyle(.bordered)
+                }
+
+                HStack(spacing: 8) {
+                    Button("ERG/SIM") { bridge.sendCommandToPhone(.toggleERG) }
+                        .buttonStyle(.bordered)
+                    Button(payload.isPaused ? "Resume" : "Pause") {
+                        bridge.sendCommandToPhone(.pauseOrResume)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(payload.isPaused ? .green : .orange)
+                }
+
+                if hrMonitor.isMonitoring {
+                    Button(role: .destructive) {
+                        hrMonitor.stopMonitoring()
+                    } label: {
+                        Label("End Watch Session", systemImage: "stop.fill")
+                            .font(.caption2.bold())
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                } else {
+                    Button {
+                        Task { await hrMonitor.startMonitoring() }
+                    } label: {
+                        Label("Start Watch HR", systemImage: "heart.fill")
+                            .font(.caption2.bold())
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.cyan)
+                }
             }
+            .padding(.horizontal, 4)
         }
-        .padding(.horizontal, 4)
     }
 
     // MARK: - Page 3: Native System Audio Skipping (Apple Music, Spotify, Podcasts, etc.)

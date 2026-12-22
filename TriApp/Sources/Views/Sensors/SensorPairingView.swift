@@ -3,6 +3,7 @@ import TriCore
 
 /// Bluetooth LE sensor pairing sheet for Wahoo KICKR CORE II, Polar H10, OpenBikeControl / Zwift Click, and Simulator Mode.
 public struct SensorPairingView: View {
+    @EnvironmentObject private var store: TriFlowStore
     @ObservedObject var sensors: SensorManager
 
     public init(sensors: SensorManager) {
@@ -11,11 +12,19 @@ public struct SensorPairingView: View {
 
     public var body: some View {
         List {
-            Section("Testing Without Hardware") {
-                Toggle("Built-in Trainer & Polar H10 Simulator", isOn: $sensors.useSimulator)
-                Text("Simulates realistic KICKR CORE II ERG/SIM power, Polar H10 HR + RR intervals, and Apple Watch wrist HR delta.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if BuildSimulationPolicy.isSimulationAllowedInThisBuild {
+                Section("Testing Without Hardware (TestFlight Only)") {
+                    Toggle("Built-in Trainer & Polar H10 Simulator", isOn: Binding(
+                        get: { store.settings.allowSimulatedTrainer && sensors.useSimulator },
+                        set: { enabled in
+                            store.settings.allowSimulatedTrainer = enabled
+                            sensors.useSimulator = enabled
+                        }
+                    ))
+                    Text("Simulates realistic KICKR CORE II ERG/SIM power and Polar H10 HR for testing without hardware. Disabled in Release builds.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("Paired Slots") {

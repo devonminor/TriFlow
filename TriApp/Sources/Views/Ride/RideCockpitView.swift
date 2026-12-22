@@ -342,7 +342,11 @@ public struct RideCockpitView: View {
                         HStack(spacing: 8) {
                             sensorBadge(
                                 title: "Trainer",
-                                value: sensors.useSimulator ? "Simulator" : (sensors.trainerState == .connected ? "KICKR" : "Auto-Sim"),
+                                value: sensors.useSimulator
+                                    ? "Simulator"
+                                    : (sensors.trainerState == .connected
+                                       ? "KICKR"
+                                       : ((BuildSimulationPolicy.isSimulationAllowedInThisBuild && store.settings.allowSimulatedTrainer) ? "Auto-Sim" : "Not Paired")),
                                 ok: sensors.useSimulator || sensors.trainerState == .connected
                             )
                             sensorBadge(

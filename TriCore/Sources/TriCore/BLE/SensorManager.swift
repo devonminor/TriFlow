@@ -55,6 +55,10 @@ public final class SensorManager: NSObject, ObservableObject {
     @Published public var isScanning: Bool = false
     @Published public var useSimulator: Bool = false {
         didSet {
+            if useSimulator && !BuildSimulationPolicy.isSimulationAllowedInThisBuild {
+                useSimulator = false
+                return
+            }
             if useSimulator {
                 trainerState = .simulated
                 trainerName = "KICKR CORE II (Simulated)"
