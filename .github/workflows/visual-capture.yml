@@ -107,6 +107,9 @@ jobs:
           capture_static "ride_summary" "05_ride_summary" 3
           capture_static "settings" "06_settings_profile" 3
           capture_static "onboarding" "07_onboarding" 3
+          capture_static "spotify" "08_spotify_dj" 3
+          capture_static "activity_detail" "09_activity_graphs_map" 5
+          capture_static "day_planner" "10_calendar_day_planner" 3
 
           ls -lh captures/
 

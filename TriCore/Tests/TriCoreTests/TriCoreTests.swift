@@ -333,6 +333,126 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(decoded.ftpWatts, 204)
         XCTAssertEqual(decoded.ftpHistoryWatts.count, 2)
     }
+
+    // MARK: - Spotify PKCE & Curated Runna / Cycling Library Tests
+
+    func testSpotifyPKCEAndCuratedRunnaCyclingPicks() {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        let challenge = SpotifyPlaybackService.codeChallenge(for: verifier)
+        // RFC 7636 S256 test vector
+        XCTAssertEqual(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+
+        let runna = CuratedAudioPick.curatedLibrary.filter { $0.category == .runna }
+        let cycling = CuratedAudioPick.curatedLibrary.filter { $0.category == .cycling }
+        XCTAssertEqual(runna.count, 6)
+        XCTAssertEqual(cycling.count, 8)
+        XCTAssertTrue(runna.contains { $0.title.contains("Runna Tempo") })
+        XCTAssertTrue(cycling.contains { $0.title.contains("Discovery") })
+    }
+
+    // MARK: - Heart Rate Zones & Active Calories Tests
+
+    func testHeartRateZoneComputationAndActiveCalories() {
+        // Max HR = 200 -> Z1 <120, Z2 120-139, Z3 140-159, Z4 160-179, Z5 >=180
+        let samples: [(TimeInterval, Double)] = [
+            (0, 110),   // Z1 (10s)
+            (10, 130),  // Z2 (10s)
+            (20, 150),  // Z3 (10s)
+            (30, 170),  // Z4 (10s)
+            (40, 188)   // Z5 (10s)
+        ]
+        let buckets = HeartRateZoneBucket.compute(from: samples, maxHR: 200)
+        XCTAssertEqual(buckets.count, 5)
+        for b in buckets {
+            XCTAssertEqual(b.seconds, 10.0, accuracy: 0.01)
+            XCTAssertEqual(b.fraction, 0.20, accuracy: 0.01)
+        }
+
+        let runKcal = MultiSportSession.estimatedActiveCalories(
+            discipline: .running,
+            durationSeconds: 3600,
+            weightKg: 75.0,
+            effortScore: 7
+        )
+        XCTAssertGreaterThan(runKcal, 550)
+        XCTAssertLessThan(runKcal, 950)
+    }
+
+    // MARK: - Training Calendar, Missed Day Reasons & External AI Schedule Import Tests
+
+    func testExternalAISchedulePromptAndImport() throws {
+        let settings = AthleteSettings(firstName: "Devon", lastName: "Minor", weightKg: 76.2, ftpWatts: 196, maxHeartRate: 189)
+        let vacation = CalendarDayStatus(dayKey: "2026-12-26", reason: .vacation, note: "Ski trip")
+        let refDate = CalendarDayKey.date(from: "2026-12-23")!
+        let prompt = AIScheduleImporter.buildExternalAIPrompt(
+            settings: settings,
+            startDate: refDate,
+            horizonDays: 14,
+            existingStatuses: [vacation],
+            goalNote: "Build Olympic Tri threshold"
+        )
+        XCTAssertTrue(prompt.contains("196 W"))
+        XCTAssertTrue(prompt.contains("2026-12-26: Vacation (Ski trip)"))
+        XCTAssertTrue(prompt.contains("Build Olympic Tri threshold"))
+
+        let aiResponse = """
+        Here is your 2-week triathlon plan around your Dec 26 vacation!
+        ```json
+        {
+          "source_ai": "Claude",
+          "workouts": [
+            {
+              "date": "2026-12-24",
+              "discipline": "cycling",
+              "title": "Sweet Spot 2x15m",
+              "duration_minutes": 50,
+              "target_watts": 176,
+              "intensity": "Z3-Z4",
+              "notes": "Steady 88 rpm cadence"
+            },
+            {
+              "date": "2026-12-25",
+              "discipline": "running",
+              "title": "Easy Aerobic 5K",
+              "duration_minutes": 30,
+              "intensity": "Z2"
+            }
+          ],
+          "day_statuses": [
+            {
+              "date": "2026-12-27",
+              "reason": "rest_day",
+              "note": "Post-travel recovery"
+            }
+          ]
+        }
+        ```
+        """
+        let imported = try AIScheduleImporter.parse(rawText: aiResponse)
+        XCTAssertEqual(imported.sourceLabel, "Claude")
+        XCTAssertEqual(imported.workouts.count, 2)
+        XCTAssertEqual(imported.workouts[0].discipline, .cycling)
+        XCTAssertEqual(imported.workouts[0].targetPowerWatts, 176)
+        XCTAssertEqual(imported.dayStatuses.count, 1)
+        XCTAssertEqual(imported.dayStatuses[0].reason, .restDay)
+
+        let structured = imported.workouts[0].toStructuredCyclingWorkout(ftpWatts: 196)
+        XCTAssertEqual(structured.title, "Sweet Spot 2x15m")
+        XCTAssertEqual(structured.intervals.count, 3)
+
+        // Verify base64url deep-link import works too
+        let compactJSON = #"{"source_ai":"ChatGPT","workouts":[{"date":"2026-12-28","discipline":"swim","title":"1800yd Endurance","duration_minutes":40}]}"#
+        let b64 = Data(compactJSON.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let url = URL(string: "triflow://schedule?data=\(b64)")!
+        let fromLink = try AIScheduleImporter.parseDeepLink(url)
+        XCTAssertEqual(fromLink.workouts.count, 1)
+        XCTAssertEqual(fromLink.workouts[0].discipline, .swimming)
+        XCTAssertEqual(fromLink.sourceLabel, "ChatGPT")
+    }
 }
 
 

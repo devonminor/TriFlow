@@ -3,6 +3,9 @@ import Foundation
 #if canImport(HealthKit)
 import HealthKit
 #endif
+#if canImport(CoreLocation)
+import CoreLocation
+#endif
 
 /// Athlete profile data imported directly from Apple Health (Birthday, Height, Weight, FTP, Resting HR, Biological Sex).
 public struct HealthKitProfileSnapshot: Equatable, Sendable {
@@ -40,10 +43,64 @@ public struct HealthKitProfileSnapshot: Equatable, Sendable {
     }
 }
 
+/// A single timestamped telemetry point fetched from Apple Health for imported workout graphs.
+public struct WorkoutSeriesPoint: Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let elapsedMinutes: Double
+    public let value: Double
+
+    public init(id: Int, elapsedMinutes: Double, value: Double) {
+        self.id = id
+        self.elapsedMinutes = elapsedMinutes
+        self.value = value
+    }
+}
+
+/// A lightweight GPS coordinate extracted from an Apple Health `HKWorkoutRoute`.
+public struct WorkoutRouteCoordinate: Equatable, Sendable {
+    public let latitude: Double
+    public let longitude: Double
+    public let altitudeMeters: Double
+
+    public init(latitude: Double, longitude: Double, altitudeMeters: Double = 0) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.altitudeMeters = altitudeMeters
+    }
+}
+
+/// Rich per-workout time-series graphs and GPS route loaded on demand when inspecting an imported activity.
+public struct WorkoutTelemetryDetail: Equatable, Sendable {
+    public var heartRatePoints: [WorkoutSeriesPoint]
+    public var powerPoints: [WorkoutSeriesPoint]
+    public var speedPoints: [WorkoutSeriesPoint]
+    public var routeCoordinates: [WorkoutRouteCoordinate]
+
+    public init(
+        heartRatePoints: [WorkoutSeriesPoint] = [],
+        powerPoints: [WorkoutSeriesPoint] = [],
+        speedPoints: [WorkoutSeriesPoint] = [],
+        routeCoordinates: [WorkoutRouteCoordinate] = []
+    ) {
+        self.heartRatePoints = heartRatePoints
+        self.powerPoints = powerPoints
+        self.speedPoints = speedPoints
+        self.routeCoordinates = routeCoordinates
+    }
+
+    public var hasAnyGraphData: Bool {
+        heartRatePoints.count >= 2 || powerPoints.count >= 2 || speedPoints.count >= 2
+    }
+
+    public var hasRouteMap: Bool {
+        routeCoordinates.count >= 2
+    }
+}
+
 /// Syncs completed TriFlow indoor rides to Apple Health & Apple Fitness,
 /// including full cycling telemetry (Power, Cadence, Speed, Distance, HR, Active Energy)
 /// and the iOS 18+ Apple Fitness Exertion Level (`HKQuantityTypeIdentifier.workoutEffortScore`, 1–10 scale),
-/// and pulls Athlete Profile biometrics (Birthday, Height, Weight, FTP, Resting HR) from Apple Health.
+/// pulls Athlete Profile biometrics, and loads detailed time-series graphs & GPS route maps for imported workouts.
 @MainActor
 public final class HealthKitSyncService: ObservableObject {
     public enum SyncError: Error, LocalizedError {
@@ -101,6 +158,7 @@ public final class HealthKitSyncService: ObservableObject {
 
         var readTypes: Set<HKObjectType> = [
             HKObjectType.workoutType(),
+            HKSeriesType.workoutRoute(),
             HKCharacteristicType(.dateOfBirth),
             HKCharacteristicType(.biologicalSex),
             HKQuantityType(.height),
@@ -108,6 +166,12 @@ public final class HealthKitSyncService: ObservableObject {
             HKQuantityType(.heartRate),
             HKQuantityType(.restingHeartRate),
             HKQuantityType(.heartRateVariabilitySDNN),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.cyclingPower),
+            HKQuantityType(.cyclingSpeed),
+            HKQuantityType(.cyclingCadence),
+            HKQuantityType(.runningPower),
+            HKQuantityType(.runningSpeed),
             HKQuantityType(.cyclingFunctionalThresholdPower),
             HKQuantityType(.workoutEffortScore),
             HKQuantityType(.estimatedWorkoutEffortScore)
@@ -268,8 +332,150 @@ public final class HealthKitSyncService: ObservableObject {
         #endif
     }
 
-    /// Saves a quick-logged Strength, Swim, or Run session to Apple Health & Fitness with Exertion Level (1–10).
-    public func syncMultiSportSession(_ session: MultiSportSession) async throws -> UUID {
+    /// Loads detailed per-sample time-series graphs (Heart Rate, Power, Speed) and GPS map coordinates
+    /// (`HKWorkoutRoute`) from Apple Health for any imported workout.
+    public func fetchWorkoutTelemetryDetail(for session: MultiSportSession) async -> WorkoutTelemetryDetail {
+        #if canImport(HealthKit) && !os(macOS)
+        guard HKHealthStore.isHealthDataAvailable() else { return WorkoutTelemetryDetail() }
+        if !isAuthorized {
+            try? await requestAuthorization()
+        }
+
+        let start = session.startDate
+        let end = start.addingTimeInterval(max(60, session.durationSeconds))
+        let windowPredicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+
+        // 1) Heart Rate time-series
+        let hrUnit = HKUnit.count().unitDivided(by: .minute())
+        let hrPoints = await fetchQuantitySeries(identifier: .heartRate, unit: hrUnit, start: start, predicate: windowPredicate)
+
+        // 2) Power time-series (cyclingPower or runningPower)
+        let powerID: HKQuantityTypeIdentifier = (session.discipline == .running) ? .runningPower : .cyclingPower
+        let powerPoints = await fetchQuantitySeries(identifier: powerID, unit: .watt(), start: start, predicate: windowPredicate)
+
+        // 3) Speed time-series (cyclingSpeed or runningSpeed)
+        let speedID: HKQuantityTypeIdentifier = (session.discipline == .running) ? .runningSpeed : .cyclingSpeed
+        let speedUnit = HKUnit.meter().unitDivided(by: .second())
+        let speedPoints = await fetchQuantitySeries(identifier: speedID, unit: speedUnit, start: start, predicate: windowPredicate)
+
+        // 4) GPS Route coordinates from HKWorkoutRoute (for outdoor rides, runs, & open-water swims)
+        let routeCoords = await fetchWorkoutRouteCoordinates(workoutID: session.id, start: start, end: end)
+
+        return WorkoutTelemetryDetail(
+            heartRatePoints: hrPoints,
+            powerPoints: powerPoints,
+            speedPoints: speedPoints,
+            routeCoordinates: routeCoords
+        )
+        #else
+        return WorkoutTelemetryDetail()
+        #endif
+    }
+
+    #if canImport(HealthKit) && !os(macOS)
+    private func fetchQuantitySeries(
+        identifier: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        start: Date,
+        predicate: NSPredicate
+    ) async -> [WorkoutSeriesPoint] {
+        let type = HKQuantityType(identifier)
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: type, predicate: predicate)],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .forward)],
+            limit: 4000
+        )
+        guard let samples = try? await descriptor.result(for: healthStore), !samples.isEmpty else {
+            return []
+        }
+
+        // Downsample smoothly to <= 150 points for silky Swift Charts rendering
+        let step = max(1, samples.count / 150)
+        var points: [WorkoutSeriesPoint] = []
+        points.reserveCapacity(min(samples.count, 160))
+        var idx = 0
+        for i in stride(from: 0, to: samples.count, by: step) {
+            let s = samples[i]
+            let mins = max(0, s.startDate.timeIntervalSince(start) / 60.0)
+            let val = s.quantity.doubleValue(for: unit)
+            points.append(WorkoutSeriesPoint(id: idx, elapsedMinutes: mins, value: val))
+            idx += 1
+        }
+        return points
+    }
+
+    private func fetchWorkoutRouteCoordinates(workoutID: UUID, start: Date, end: Date) async -> [WorkoutRouteCoordinate] {
+        // Look up the matching HKWorkout first by UUID, falling back to overlapping window
+        let uuidPred = HKQuery.predicateForObject(with: workoutID)
+        let workoutDesc = HKSampleQueryDescriptor(
+            predicates: [.workout(uuidPred)],
+            sortDescriptors: [],
+            limit: 1
+        )
+        var targetWorkout = (try? await workoutDesc.result(for: healthStore))?.first
+
+        if targetWorkout == nil {
+            let windowPred = HKQuery.predicateForSamples(
+                withStart: start.addingTimeInterval(-300),
+                end: end.addingTimeInterval(300),
+                options: []
+            )
+            let fallbackDesc = HKSampleQueryDescriptor(
+                predicates: [.workout(windowPred)],
+                sortDescriptors: [SortDescriptor(\.startDate, order: .forward)],
+                limit: 5
+            )
+            targetWorkout = (try? await fallbackDesc.result(for: healthStore))?.first(where: {
+                abs($0.startDate.timeIntervalSince(start)) <= 300
+            })
+        }
+
+        guard let workout = targetWorkout else { return [] }
+
+        let routePred = HKQuery.predicateForObjects(from: workout)
+        let routeDesc = HKSampleQueryDescriptor(
+            predicates: [.workoutRoute(routePred)],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .forward)],
+            limit: 5
+        )
+        guard let routes = try? await routeDesc.result(for: healthStore), !routes.isEmpty else {
+            return []
+        }
+
+        var allLocations: [WorkoutRouteCoordinate] = []
+        for route in routes {
+            let coords: [WorkoutRouteCoordinate] = await withCheckedContinuation { continuation in
+                var collected: [WorkoutRouteCoordinate] = []
+                let query = HKWorkoutRouteQuery(route: route) { _, locationsOrNil, done, _ in
+                    if let locs = locationsOrNil {
+                        for loc in locs {
+                            collected.append(
+                                WorkoutRouteCoordinate(
+                                    latitude: loc.coordinate.latitude,
+                                    longitude: loc.coordinate.longitude,
+                                    altitudeMeters: loc.altitude
+                                )
+                            )
+                        }
+                    }
+                    if done {
+                        continuation.resume(returning: collected)
+                    }
+                }
+                healthStore.execute(query)
+            }
+            allLocations.append(contentsOf: coords)
+        }
+
+        guard allLocations.count > 220 else { return allLocations }
+        let step = max(1, allLocations.count / 220)
+        return stride(from: 0, to: allLocations.count, by: step).map { allLocations[$0] }
+    }
+    #endif
+
+    /// Saves a quick-logged Strength, Swim, or Run session to Apple Health & Fitness with
+    /// active calorie burn (`activeEnergyBurned`) and Exertion Level (1–10).
+    public func syncMultiSportSession(_ session: MultiSportSession, athleteWeightKg: Double = 75.0) async throws -> UUID {
         #if canImport(HealthKit) && !os(macOS)
         guard HKHealthStore.isHealthDataAvailable() else {
             throw SyncError.unavailableOnPlatform
@@ -318,6 +524,23 @@ public final class HealthKitSyncService: ObservableObject {
                 )
             }
         }
+
+        // Always record active energy burn (explicit value or MET × body weight × effort estimate)
+        let activeKcal = session.activeCalories ?? MultiSportSession.estimatedActiveCalories(
+            discipline: session.discipline,
+            durationSeconds: session.durationSeconds,
+            weightKg: athleteWeightKg,
+            effortScore: session.effortScore
+        )
+        samples.append(
+            HKQuantitySample(
+                type: HKQuantityType(.activeEnergyBurned),
+                quantity: HKQuantity(unit: .kilocalorie(), doubleValue: max(1.0, activeKcal)),
+                start: session.startDate,
+                end: endDate
+            )
+        )
+
         if !samples.isEmpty {
             try await builder.addSamples(samples)
         }

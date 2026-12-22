@@ -1,0 +1,925 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import TriCore
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+/// Interactive Month Calendar embedded in the Training Hub supporting:
+/// - Navigating past and future months
+/// - Marking ANY day (past or future) as Missed / Off with reason (Vacation, Sick, Not Feeling It / Burnt Out, Rest Day, etc.)
+/// - Viewing completed workouts, future scheduled workouts, and launching the External AI Schedule Importer
+public struct TrainingCalendarCard: View {
+    @EnvironmentObject private var store: TriFlowStore
+
+    let completedSessions: [MultiSportSession]
+    let onSelectCompletedSession: (MultiSportSession) -> Void
+    let onSelectDayKey: (String) -> Void
+    let onOpenAISchedule: () -> Void
+
+    @State private var displayedMonthStart: Date = {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month], from: Date())
+        return cal.date(from: comps) ?? Date()
+    }()
+
+    private let calendar = Calendar.current
+    private let weekdayLabels = ["S", "M", "T", "W", "T", "F", "S"]
+
+    private var monthTitle: String {
+        displayedMonthStart.formatted(.dateTime.month(.wide).year())
+    }
+
+    private var todayKey: String {
+        CalendarDayKey.key(for: Date(), calendar: calendar)
+    }
+
+    private var sessionsByDay: [String: [MultiSportSession]] {
+        Dictionary(grouping: completedSessions) { CalendarDayKey.key(for: $0.startDate, calendar: calendar) }
+    }
+
+    private var scheduledByDay: [String: [ScheduledWorkout]] {
+        Dictionary(grouping: store.scheduledWorkouts) { $0.dayKey }
+    }
+
+    private var monthGridDays: [Date?] {
+        guard let range = calendar.range(of: .day, in: .month, for: displayedMonthStart) else { return [] }
+        let firstWeekday = calendar.component(.weekday, from: displayedMonthStart) // 1 = Sun ... 7 = Sat
+        let leadingBlanks = max(0, firstWeekday - 1)
+        var slots: [Date?] = Array(repeating: nil, count: leadingBlanks)
+        for day in range {
+            if let date = calendar.date(byAdding: .day, value: day - 1, to: displayedMonthStart) {
+                slots.append(date)
+            }
+        }
+        return slots
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("TRAINING CALENDAR")
+                    .font(.caption.bold())
+                    .tracking(1.2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(action: onOpenAISchedule) {
+                    Label("AI Schedule", systemImage: "sparkles")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(TriTheme.electricCyan.opacity(0.20), in: Capsule())
+                        .foregroundStyle(TriTheme.electricCyan)
+                }
+                .buttonStyle(.plain)
+            }
+
+            TriGlassCard {
+                VStack(spacing: 12) {
+                    // Month navigation header
+                    HStack {
+                        Button { shiftMonth(by: -1) } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.subheadline.bold())
+                                .frame(width: 30, height: 30)
+                                .background(Color.white.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Text(monthTitle)
+                            .font(.subheadline.bold())
+
+                        Spacer()
+
+                        Button("Today") {
+                            let comps = calendar.dateComponents([.year, .month], from: Date())
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                displayedMonthStart = calendar.date(from: comps) ?? Date()
+                            }
+                        }
+                        .font(.caption2.bold())
+                        .foregroundStyle(TriTheme.electricCyan)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(TriTheme.electricCyan.opacity(0.14), in: Capsule())
+                        .buttonStyle(.plain)
+
+                        Button { shiftMonth(by: 1) } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.bold())
+                                .frame(width: 30, height: 30)
+                                .background(Color.white.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Weekday header
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                        ForEach(Array(weekdayLabels.enumerated()), id: \.offset) { _, label in
+                            Text(label)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+
+                    // Day cells
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                        ForEach(Array(monthGridDays.enumerated()), id: \.offset) { _, maybeDate in
+                            if let date = maybeDate {
+                                dayCell(for: date)
+                            } else {
+                                Color.clear.frame(height: 44)
+                            }
+                        }
+                    }
+
+                    // Compact Legend
+                    HStack(spacing: 12) {
+                        legendItem(dot: TriTheme.runEmerald, filled: true, label: "Done")
+                        legendItem(dot: TriTheme.electricCyan, filled: false, label: "Planned")
+                        HStack(spacing: 4) {
+                            Image(systemName: "airplane")
+                                .font(.system(size: 9))
+                                .foregroundStyle(Color.cyan)
+                            Text("Off / Missed")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("Tap any day")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private func dayCell(for date: Date) -> some View {
+        let key = CalendarDayKey.key(for: date, calendar: calendar)
+        let dayNum = calendar.component(.day, from: date)
+        let isToday = (key == todayKey)
+        let status = store.calendarDayStatuses[key]
+        let completed = sessionsByDay[key] ?? []
+        let planned = scheduledByDay[key] ?? []
+
+        let cellBg: Color = {
+            if let status {
+                return colorFromHex(status.reason.badgeHexColor).opacity(0.18)
+            }
+            if isToday {
+                return TriTheme.electricCyan.opacity(0.16)
+            }
+            return Color.white.opacity(0.03)
+        }()
+
+        let borderColor: Color = {
+            if isToday { return TriTheme.electricCyan }
+            if let status { return colorFromHex(status.reason.badgeHexColor).opacity(0.55) }
+            if !planned.isEmpty { return Color.white.opacity(0.18) }
+            return Color.clear
+        }()
+
+        return Button {
+            onSelectDayKey(key)
+        } label: {
+            VStack(spacing: 3) {
+                Text("\(dayNum)")
+                    .font(.system(size: 12, weight: isToday ? .heavy : .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isToday ? TriTheme.electricCyan : .white)
+
+                if let status {
+                    Image(systemName: status.reason.systemImage)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(colorFromHex(status.reason.badgeHexColor))
+                        .frame(height: 10)
+                } else if !completed.isEmpty || !planned.isEmpty {
+                    HStack(spacing: 2.5) {
+                        ForEach(Array(completed.prefix(3).enumerated()), id: \.offset) { _, s in
+                            Circle()
+                                .fill(TriTheme.color(for: s.discipline))
+                                .frame(width: 5, height: 5)
+                        }
+                        ForEach(Array(planned.prefix(max(0, 3 - completed.count)).enumerated()), id: \.offset) { _, w in
+                            Circle()
+                                .stroke(TriTheme.color(for: w.discipline), lineWidth: 1.4)
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    .frame(height: 10)
+                } else {
+                    Color.clear.frame(height: 10)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(cellBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(borderColor, lineWidth: isToday ? 1.4 : 0.9)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func legendItem(dot: Color, filled: Bool, label: String) -> some View {
+        HStack(spacing: 4) {
+            if filled {
+                Circle().fill(dot).frame(width: 6, height: 6)
+            } else {
+                Circle().stroke(dot, lineWidth: 1.5).frame(width: 6, height: 6)
+            }
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func shiftMonth(by delta: Int) {
+        if let next = calendar.date(byAdding: .month, value: delta, to: displayedMonthStart) {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                displayedMonthStart = next
+            }
+        }
+    }
+}
+
+/// Day inspector sheet for ANY past or future date:
+/// - Mark day as Missed / Off with a reason (Vacation, Sick, Not Feeling It / Burnt Out, Rest Day, etc.) + note
+/// - Schedule a new workout on this day or open the External AI Schedule Importer
+/// - View & tap completed activities or launch scheduled cycling workouts on the Wahoo KICKR CORE II
+public struct CalendarDayDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: TriFlowStore
+
+    let dayKey: String
+    let completedSessions: [MultiSportSession]
+    let onSelectCompletedSession: (MultiSportSession) -> Void
+    let onOpenAISchedule: () -> Void
+
+    @State private var selectedReason: MissedDayReason? = nil
+    @State private var statusNote: String = ""
+    @State private var showAddWorkoutSheet = false
+
+    private var date: Date {
+        CalendarDayKey.date(from: dayKey) ?? Date()
+    }
+
+    private var todayKey: String {
+        CalendarDayKey.key(for: Date())
+    }
+
+    private var dayTemporalBadge: String {
+        if dayKey == todayKey { return "TODAY" }
+        return dayKey > todayKey ? "UPCOMING" : "PAST DAY"
+    }
+
+    private var dayScheduledWorkouts: [ScheduledWorkout] {
+        store.scheduledWorkouts.filter { $0.dayKey == dayKey }
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Date Hero
+                    TriGlassCard(accent: TriTheme.electricCyan) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(dayTemporalBadge)
+                                    .font(.caption2.bold())
+                                    .tracking(1.1)
+                                    .foregroundStyle(TriTheme.electricCyan)
+                                Text(date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().year()))
+                                    .font(.title3.bold())
+                            }
+                            Spacer()
+                            Button {
+                                showAddWorkoutSheet = true
+                            } label: {
+                                Label("Schedule", systemImage: "plus")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(TriTheme.electricCyan, in: Capsule())
+                                    .foregroundStyle(.black)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Missed / Off Day Reason Picker (Works for both Past and Future days!)
+                    TriGlassCard(accent: selectedReason.map { colorFromHex($0.badgeHexColor) }) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Label(
+                                    dayKey > todayKey ? "Plan Off / Missed Day" : "Mark Day as Missed / Off",
+                                    systemImage: "calendar.badge.exclamationmark"
+                                )
+                                .font(.subheadline.bold())
+                                Spacer()
+                                if selectedReason != nil {
+                                    Button("Clear") {
+                                        selectedReason = nil
+                                        statusNote = ""
+                                        store.setDayStatus(for: dayKey, reason: nil)
+                                    }
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                            LazyVGrid(columns: cols, spacing: 8) {
+                                ForEach(MissedDayReason.allCases) { reason in
+                                    let isSelected = (selectedReason == reason)
+                                    let tint = colorFromHex(reason.badgeHexColor)
+                                    Button {
+                                        withAnimation(.spring(response: 0.22)) {
+                                            if selectedReason == reason {
+                                                selectedReason = nil
+                                                store.setDayStatus(for: dayKey, reason: nil)
+                                            } else {
+                                                selectedReason = reason
+                                                store.setDayStatus(for: dayKey, reason: reason, note: statusNote)
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: reason.systemImage)
+                                                .font(.caption)
+                                                .foregroundStyle(isSelected ? .black : tint)
+                                            Text(reason.displayName)
+                                                .font(.caption2.bold())
+                                                .lineLimit(2)
+                                                .minimumScaleFactor(0.85)
+                                                .multilineTextAlignment(.leading)
+                                                .foregroundStyle(isSelected ? .black : .white)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .fill(isSelected ? tint : Color.white.opacity(0.06))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(isSelected ? tint : Color.white.opacity(0.10), lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if let activeReason = selectedReason {
+                                TextField("Optional note (e.g. flight to Denver, sore knee, low sleep)", text: $statusNote)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onChange(of: statusNote) { _, newValue in
+                                        store.setDayStatus(for: dayKey, reason: activeReason, note: newValue)
+                                    }
+                                Text("Saved to calendar & automatically included when you copy your External AI prompt.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    // Scheduled Workouts for this day
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("SCHEDULED WORKOUTS")
+                                .font(.caption.bold())
+                                .tracking(1.1)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                    onOpenAISchedule()
+                                }
+                            } label: {
+                                Label("Import from AI", systemImage: "sparkles")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(TriTheme.electricCyan)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if dayScheduledWorkouts.isEmpty {
+                            TriGlassCard {
+                                HStack {
+                                    Text("No workouts scheduled for this date.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("+ Add") { showAddWorkoutSheet = true }
+                                        .font(.caption.bold())
+                                        .foregroundStyle(TriTheme.electricCyan)
+                                }
+                            }
+                        } else {
+                            ForEach(dayScheduledWorkouts) { workout in
+                                scheduledWorkoutCard(workout)
+                            }
+                        }
+                    }
+
+                    // Completed Sessions on this day
+                    if !completedSessions.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("COMPLETED ACTIVITIES")
+                                .font(.caption.bold())
+                                .tracking(1.1)
+                                .foregroundStyle(.secondary)
+
+                            ForEach(completedSessions) { session in
+                                let accent = TriTheme.color(for: session.discipline)
+                                Button {
+                                    dismiss()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                        onSelectCompletedSession(session)
+                                    }
+                                } label: {
+                                    TriGlassCard {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: session.discipline.systemImage)
+                                                .font(.headline)
+                                                .foregroundStyle(accent)
+                                                .frame(width: 36, height: 36)
+                                                .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(session.title)
+                                                    .font(.subheadline.bold())
+                                                    .foregroundStyle(.white)
+                                                Text("\(Int((session.durationSeconds / 60).rounded())) min • \(session.source)")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(TriTheme.heroBackground)
+            .preferredColorScheme(.dark)
+            .navigationTitle("Day Planner")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .bold()
+                }
+            }
+            .onAppear {
+                if let existing = store.calendarDayStatuses[dayKey] {
+                    selectedReason = existing.reason
+                    statusNote = existing.note
+                }
+            }
+            .sheet(isPresented: $showAddWorkoutSheet) {
+                ScheduleWorkoutSheet(initialDate: date)
+                    .environmentObject(store)
+                    #if os(macOS)
+                    .frame(minWidth: 440, minHeight: 500)
+                    #endif
+            }
+        }
+    }
+
+    private func scheduledWorkoutCard(_ workout: ScheduledWorkout) -> some View {
+        let accent = TriTheme.color(for: workout.discipline)
+        return TriGlassCard(accent: workout.isCompleted ? TriTheme.runEmerald : accent) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Button {
+                        store.toggleScheduledWorkoutCompleted(id: workout.id)
+                    } label: {
+                        Image(systemName: workout.isCompleted ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(workout.isCompleted ? TriTheme.runEmerald : accent)
+                    }
+                    .buttonStyle(.plain)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(workout.title)
+                                .font(.subheadline.bold())
+                                .strikethrough(workout.isCompleted)
+                            Spacer()
+                            Text(workout.sourceAI)
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            Text(workout.discipline.displayName)
+                                .foregroundStyle(accent)
+                            Text("• \(workout.plannedDurationMinutes) min")
+                            if let w = workout.targetPowerWatts {
+                                Text("• \(w)W ERG")
+                                    .foregroundStyle(TriTheme.electricCyan)
+                            }
+                            if !workout.targetIntensityLabel.isEmpty {
+                                Text("• \(workout.targetIntensityLabel)")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+
+                if !workout.notes.isEmpty {
+                    Text(workout.notes)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    if workout.discipline == .cycling {
+                        Button {
+                            dismiss()
+                            store.launchScheduledCyclingWorkout(workout)
+                        } label: {
+                            Label("Load on KICKR", systemImage: "bolt.fill")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(TriTheme.electricCyan, in: Capsule())
+                                .foregroundStyle(.black)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Spacer()
+
+                    Button(role: .destructive) {
+                        store.deleteScheduledWorkout(id: workout.id)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                            .font(.caption)
+                            .foregroundStyle(.red.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+/// Manual future workout scheduling form.
+public struct ScheduleWorkoutSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: TriFlowStore
+
+    @State private var selectedDate: Date
+    @State private var discipline: TrainingDiscipline = .cycling
+    @State private var title: String = ""
+    @State private var durationMinutes: Int = 45
+    @State private var targetWatts: Int = 180
+    @State private var includeTargetWatts: Bool = true
+    @State private var intensityLabel: String = "Z2 Endurance"
+    @State private var notes: String = ""
+
+    public init(initialDate: Date = Date()) {
+        self._selectedDate = State(initialValue: initialDate)
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section("When & Discipline") {
+                    DatePicker("Date", selection: $selectedDate, displayedComponents: .date)
+                    Picker("Discipline", selection: $discipline) {
+                        ForEach(TrainingDiscipline.allCases) { d in
+                            Label(d.displayName, systemImage: d.systemImage).tag(d)
+                        }
+                    }
+                }
+
+                Section("Workout Plan") {
+                    TextField("Workout Title (e.g., Sweet Spot 2×15m)", text: $title)
+                    Stepper("Duration: \(durationMinutes) min", value: $durationMinutes, in: 10...300, step: 5)
+                    TextField("Target Intensity (e.g., Z2 Easy, Tempo)", text: $intensityLabel)
+
+                    if discipline == .cycling {
+                        Toggle("Set KICKR ERG Target Watts", isOn: $includeTargetWatts)
+                        if includeTargetWatts {
+                            Stepper("ERG Target: \(targetWatts) W", value: $targetWatts, in: 60...500, step: 5)
+                        }
+                    }
+
+                    TextField("Notes / intervals / cues", text: $notes, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+            }
+            .navigationTitle("Schedule Workout")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .onAppear {
+                targetWatts = max(80, Int(Double(store.settings.ftpWatts) * 0.85))
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        let workout = ScheduledWorkout(
+                            dayKey: CalendarDayKey.key(for: selectedDate),
+                            discipline: discipline,
+                            title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? "\(discipline.displayName) Session"
+                                : title.trimmingCharacters(in: .whitespacesAndNewlines),
+                            plannedDurationMinutes: durationMinutes,
+                            targetPowerWatts: (discipline == .cycling && includeTargetWatts) ? targetWatts : nil,
+                            targetIntensityLabel: intensityLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+                            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+                            sourceAI: "Manual"
+                        )
+                        store.addScheduledWorkout(workout)
+                        store.showToast("Scheduled \(workout.title)")
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+        }
+    }
+}
+
+/// Bridge allowing the athlete to plan workouts with ANY external AI of choice (Claude, ChatGPT, Gemini, etc.):
+/// 1. Copy a pre-filled prompt with FTP, weekly split, and upcoming Vacation/Sick/Rest days.
+/// 2. Paste the AI's JSON response (or import a .json file) to preview & add directly to the calendar.
+public struct ExternalAIScheduleSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: TriFlowStore
+
+    @State private var horizonDays: Int = 14
+    @State private var goalNote: String = ""
+    @State private var pastedJSON: String = ""
+    @State private var parsedPreview: AIScheduleImportResult? = nil
+    @State private var parseError: String? = nil
+    @State private var copiedBanner: Bool = false
+    @State private var showFileImporter: Bool = false
+
+    private var generatedPrompt: String {
+        AIScheduleImporter.buildExternalAIPrompt(
+            settings: store.settings,
+            startDate: Date(),
+            horizonDays: horizonDays,
+            existingStatuses: Array(store.calendarDayStatuses.values),
+            goalNote: goalNote
+        )
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Step 1: Copy personalized prompt for external AI
+                    TriGlassCard(accent: TriTheme.electricCyan) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("1. Ask Your Favorite AI Coach", systemImage: "sparkles")
+                                .font(.headline)
+                                .foregroundStyle(TriTheme.electricCyan)
+
+                            Text("Copies your FTP (\(store.settings.ftpWatts)W), weekly triathlon split, and any marked Vacation/Sick/Rest days into a ready-to-paste prompt for Claude, ChatGPT, or Gemini.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
+                            Picker("Schedule Horizon", selection: $horizonDays) {
+                                Text("7 Days").tag(7)
+                                Text("14 Days").tag(14)
+                                Text("28 Days").tag(28)
+                            }
+                            .pickerStyle(.segmented)
+
+                            TextField("Optional goal (e.g. Olympic Tri in 8 weeks, light legs Thu)", text: $goalNote)
+                                .textFieldStyle(.roundedBorder)
+
+                            Button {
+                                copyToClipboard(generatedPrompt)
+                                withAnimation { copiedBanner = true }
+                                store.showToast("Copied AI Coach prompt to clipboard")
+                            } label: {
+                                Label(
+                                    copiedBanner ? "Prompt Copied — Paste into Your AI!" : "Copy Prompt for Claude / ChatGPT / Gemini",
+                                    systemImage: copiedBanner ? "checkmark.circle.fill" : "doc.on.doc.fill"
+                                )
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(copiedBanner ? TriTheme.runEmerald : TriTheme.electricCyan, in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(.black)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Step 2: Paste or Import JSON response
+                    TriGlassCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Label("2. Paste AI Response", systemImage: "arrow.down.doc.fill")
+                                    .font(.headline)
+                                Spacer()
+                                Button {
+                                    if let clip = readFromClipboard(), !clip.isEmpty {
+                                        pastedJSON = clip
+                                        runParse()
+                                    }
+                                } label: {
+                                    Label("Paste", systemImage: "doc.on.clipboard")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(TriTheme.electricCyan.opacity(0.2), in: Capsule())
+                                        .foregroundStyle(TriTheme.electricCyan)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    showFileImporter = true
+                                } label: {
+                                    Image(systemName: "folder")
+                                        .font(.caption.bold())
+                                        .padding(6)
+                                        .background(Color.white.opacity(0.1), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            TextEditor(text: $pastedJSON)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(minHeight: 120, maxHeight: 180)
+                                .padding(6)
+                                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                                .onChange(of: pastedJSON) { _, _ in
+                                    if !pastedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        runParse()
+                                    } else {
+                                        parsedPreview = nil
+                                        parseError = nil
+                                    }
+                                }
+
+                            if let parseError {
+                                Text(parseError)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+
+                            if let preview = parsedPreview {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("READY TO IMPORT (\(preview.workouts.count) WORKOUTS, \(preview.dayStatuses.count) OFF DAYS)")
+                                        .font(.caption2.bold())
+                                        .tracking(0.8)
+                                        .foregroundStyle(TriTheme.runEmerald)
+
+                                    ForEach(preview.workouts.prefix(6)) { w in
+                                        HStack(spacing: 8) {
+                                            Image(systemName: w.discipline.systemImage)
+                                                .font(.caption)
+                                                .foregroundStyle(TriTheme.color(for: w.discipline))
+                                                .frame(width: 22)
+                                            Text(w.dayKey)
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                            Text(w.title)
+                                                .font(.caption.bold())
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text("\(w.plannedDurationMinutes)m")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    if preview.workouts.count > 6 {
+                                        Text("+ \(preview.workouts.count - 6) more workouts")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Button {
+                                        store.importAISchedule(preview)
+                                        dismiss()
+                                    } label: {
+                                        Label("Add Schedule to Calendar", systemImage: "calendar.badge.plus")
+                                            .font(.subheadline.bold())
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 12)
+                                            .background(TriTheme.runEmerald, in: RoundedRectangle(cornerRadius: 12))
+                                            .foregroundStyle(.black)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 4)
+                                }
+                            }
+                        }
+                    }
+
+                    // Deep-link tip for external AI automations / Shortcuts
+                    TriGlassCard {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Direct Deep-Link Support", systemImage: "link")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                            Text("External AI agents or Apple Shortcuts can also schedule directly into TriFlow using `triflow://schedule?data=<base64url-json>`.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(TriTheme.heroBackground)
+            .preferredColorScheme(.dark)
+            .navigationTitle("External AI Schedule")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.json, .plainText]
+            ) { result in
+                if case .success(let url) = result {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    if let text = try? String(contentsOf: url, encoding: .utf8) {
+                        pastedJSON = text
+                        runParse()
+                    }
+                }
+            }
+        }
+    }
+
+    private func runParse() {
+        do {
+            parsedPreview = try AIScheduleImporter.parse(rawText: pastedJSON)
+            parseError = nil
+        } catch {
+            parsedPreview = nil
+            parseError = error.localizedDescription
+        }
+    }
+
+    private func copyToClipboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+
+    private func readFromClipboard() -> String? {
+        #if os(iOS)
+        return UIPasteboard.general.string
+        #elseif os(macOS)
+        return NSPasteboard.general.string(forType: .string)
+        #else
+        return nil
+        #endif
+    }
+}
+
+private func colorFromHex(_ hex: String) -> Color {
+    var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+    if cleaned.hasPrefix("#") { cleaned.removeFirst() }
+    var rgb: UInt64 = 0
+    Scanner(string: cleaned).scanHexInt64(&rgb)
+    let r = Double((rgb >> 16) & 0xFF) / 255.0
+    let g = Double((rgb >> 8) & 0xFF) / 255.0
+    let b = Double(rgb & 0xFF) / 255.0
+    return Color(red: r, green: g, blue: b)
+}

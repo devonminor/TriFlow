@@ -112,12 +112,59 @@ enum VisualCaptureHarness {
             )
         ]
 
+        let cal = Calendar.current
+        let yesterdayKey = CalendarDayKey.key(for: cal.date(byAdding: .day, value: -3, to: now) ?? now)
+        let tomorrowKey = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 1, to: now) ?? now)
+        let plus3Key = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 3, to: now) ?? now)
+        let plus5Key = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 5, to: now) ?? now)
+
+        store.calendarDayStatuses = [
+            yesterdayKey: CalendarDayStatus(dayKey: yesterdayKey, reason: .restDay, note: "Active recovery & stretching"),
+            plus3Key: CalendarDayStatus(dayKey: plus3Key, reason: .vacation, note: "Holiday travel")
+        ]
+        store.scheduledWorkouts = [
+            ScheduledWorkout(
+                dayKey: tomorrowKey,
+                discipline: .cycling,
+                title: "Sweet Spot 2×15m",
+                plannedDurationMinutes: 50,
+                targetPowerWatts: 176,
+                targetIntensityLabel: "Z3–Z4 Sweet Spot",
+                notes: "10m warmup, 2×15m @ 176W ERG, 5m spin",
+                sourceAI: "Claude"
+            ),
+            ScheduledWorkout(
+                dayKey: plus5Key,
+                discipline: .running,
+                title: "Aerobic Base 5 Mi",
+                plannedDurationMinutes: 42,
+                targetIntensityLabel: "Z2 Easy",
+                notes: "Keep HR in Z2 (< 136 bpm)",
+                sourceAI: "Claude"
+            )
+        ]
+
         switch scene {
         case "onboarding":
             store.settings.hasCompletedOnboarding = false
 
         case "training":
             store.selectedTab = .dashboard
+
+        case "spotify":
+            store.selectedTab = .ride
+            store.showSpotifySheet = true
+
+        case "activity_detail":
+            store.selectedTab = .dashboard
+            if let runSession = store.manualSessions.first(where: { $0.discipline == .running }) {
+                store.visualCaptureActivity = runSession
+                store.visualCaptureTelemetry = makeSeededRunTelemetry()
+            }
+
+        case "day_planner":
+            store.selectedTab = .dashboard
+            store.visualCaptureDayKey = tomorrowKey
 
         case "ride_ready":
             store.selectedTab = .ride
@@ -194,6 +241,29 @@ enum VisualCaptureHarness {
         default:
             break
         }
+    }
+
+    private static func makeSeededRunTelemetry() -> WorkoutTelemetryDetail {
+        var hrPoints: [WorkoutSeriesPoint] = []
+        var speedPoints: [WorkoutSeriesPoint] = []
+        for i in 0..<80 {
+            let mins = Double(i) * (38.0 / 79.0)
+            let frac = Double(i) / 79.0
+            let hr = 126.0 + frac * 46.0 + sin(Double(i) * 0.28) * 6.0
+            let spd = 3.25 + frac * 0.55 + sin(Double(i) * 0.22) * 0.18
+            hrPoints.append(WorkoutSeriesPoint(id: i, elapsedMinutes: mins, value: hr))
+            speedPoints.append(WorkoutSeriesPoint(id: i, elapsedMinutes: mins, value: spd))
+        }
+        let prospect = RouteCourse.builtInCourses.first { $0.name.contains("Prospect Park") }
+        let coords = (prospect?.points ?? []).map {
+            WorkoutRouteCoordinate(latitude: $0.latitude, longitude: $0.longitude, altitudeMeters: $0.elevationMeters)
+        }
+        return WorkoutTelemetryDetail(
+            heartRatePoints: hrPoints,
+            powerPoints: [],
+            speedPoints: speedPoints,
+            routeCoordinates: coords
+        )
     }
 
     private static func findSteepClimbDistance(in course: RouteCourse) -> Double {

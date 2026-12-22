@@ -11,6 +11,8 @@ public struct SettingsView: View {
     @State private var stravaClientID: String = ""
     @State private var stravaClientSecret: String = ""
     @State private var stravaMessage: String?
+    @State private var spotifyClientID: String = ""
+    @State private var spotifyMessage: String?
 
     public init(strava: StravaSyncService) {
         self._strava = ObservedObject(wrappedValue: strava)
@@ -172,6 +174,53 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Spotify Music Control (PKCE)") {
+                TextField("Spotify Client ID", text: $spotifyClientID)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+                HStack {
+                    Button(store.spotifyService.isConnected ? "Reconnect Spotify" : "Connect Spotify") {
+                        store.spotifyService.saveClientID(spotifyClientID)
+                        Task {
+                            do {
+                                try await store.spotifyService.authorize()
+                                spotifyMessage = "Connected as \(store.spotifyService.connectedDisplayName ?? "Spotify")"
+                            } catch {
+                                spotifyMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Open DJ") {
+                        store.showSpotifySheet = true
+                    }
+                    .buttonStyle(.bordered)
+
+                    if store.spotifyService.isConnected {
+                        Button("Disconnect", role: .destructive) {
+                            store.spotifyService.disconnect()
+                            spotifyMessage = "Disconnected from Spotify."
+                        }
+                    }
+                }
+                if let name = store.spotifyService.connectedDisplayName, store.spotifyService.isConnected {
+                    Text("Connected Account: \(name)")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                }
+                if let spotifyMessage {
+                    Text(spotifyMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Create a free personal app at developer.spotify.com/dashboard with Redirect URI `triflow://spotify-callback` (PKCE — no Client Secret needed). Playback control requires Spotify Premium.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Triathlon Weekly Schedule") {
                 Stepper("Strength / Lifting: \(store.settings.weeklyTargets.strengthSessionsPerWeek)× / wk", value: $store.settings.weeklyTargets.strengthSessionsPerWeek, in: 0...7)
                 Stepper("Swimming: \(store.settings.weeklyTargets.swimSessionsPerWeek)× / wk", value: $store.settings.weeklyTargets.swimSessionsPerWeek, in: 0...7)
@@ -199,6 +248,7 @@ public struct SettingsView: View {
         .onAppear {
             stravaClientID = strava.clientID
             stravaClientSecret = strava.clientSecret
+            spotifyClientID = store.spotifyService.clientID
         }
     }
 

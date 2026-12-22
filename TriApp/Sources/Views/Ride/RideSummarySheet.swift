@@ -1,12 +1,14 @@
 import SwiftUI
 import SwiftData
 import Charts
+import MapKit
 import TriCore
 
 /// Celebratory post-ride summary screen featuring:
 /// - Animated completion badge & celebratory burst particles
+/// - GPS Route Map preview when ride samples include coordinates
 /// - Interactive Swift Charts: Power/HR/Cadence/Elevation timeline, Power Zone Distribution (Z1–Z6),
-///   and Polar H10 Chest Strap vs Apple Watch Optical HR comparison graph
+///   Heart Rate Zone Distribution (Z1–Z5), and Polar H10 Chest Strap vs Apple Watch Optical HR comparison
 /// - Tactile Apple Fitness Exertion Level (1–10) picker synced via iOS 18 `workoutEffortScore`
 /// - One-tap Apple Health/Fitness sync and Strava FIT upload
 public struct RideSummarySheet: View {
@@ -33,7 +35,8 @@ public struct RideSummarySheet: View {
 
     private enum SummaryChartTab: String, CaseIterable, Identifiable {
         case powerAndHR = "Power"
-        case zones = "Zones"
+        case zones = "Pwr Z"
+        case hrZones = "HR Z"
         case hrCompare = "HR Diff"
         case elevation = "Elev"
 
@@ -72,6 +75,43 @@ public struct RideSummarySheet: View {
         }
     }
 
+    private var hrZoneBuckets: [HeartRateZoneBucket] {
+        let samples: [(TimeInterval, Double)] = ride.samples.compactMap { s in
+            guard let bpm = s.chestHeartRateBPM ?? s.watchHeartRateBPM, bpm > 30 else { return nil }
+            return (s.elapsedSeconds, Double(bpm))
+        }
+        return HeartRateZoneBucket.compute(from: samples, maxHR: store.settings.maxHeartRate)
+    }
+
+    private var rideRouteCoordinates: [CLLocationCoordinate2D] {
+        let raw: [CLLocationCoordinate2D] = ride.samples.compactMap { s in
+            guard let lat = s.latitude, let lon = s.longitude,
+                  abs(lat) > 0.0001 || abs(lon) > 0.0001 else { return nil }
+            return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        }
+        guard raw.count > 220 else { return raw }
+        let step = max(1, raw.count / 220)
+        var out = stride(from: 0, to: raw.count, by: step).map { raw[$0] }
+        if let last = raw.last { out.append(last) }
+        return out
+    }
+
+    private var rideMapRegion: MKCoordinateRegion? {
+        let coords = rideRouteCoordinates
+        guard coords.count >= 2 else { return nil }
+        let lats = coords.map(\.latitude)
+        let lons = coords.map(\.longitude)
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else { return nil }
+        return MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2.0, longitude: (minLon + maxLon) / 2.0),
+            span: MKCoordinateSpan(
+                latitudeDelta: max(0.004, (maxLat - minLat) * 1.45),
+                longitudeDelta: max(0.004, (maxLon - minLon) * 1.45)
+            )
+        )
+    }
+
     private var hasDualHeartRate: Bool {
         ride.samples.contains { $0.chestHeartRateBPM != nil && $0.watchHeartRateBPM != nil }
     }
@@ -82,6 +122,9 @@ public struct RideSummarySheet: View {
                 VStack(spacing: 20) {
                     celebrationHeroBanner
                     headlineMetricsGrid
+                    if let region = rideMapRegion {
+                        rideRouteMapCard(region: region)
+                    }
                     if !ride.samples.isEmpty {
                         interactiveGraphsCard
                     }
@@ -218,9 +261,9 @@ public struct RideSummarySheet: View {
                 accent: .orange
             )
             kpiTile(
-                title: "TOTAL WORK",
+                title: "CALORIES / WORK",
                 value: String(format: "%.0f", ride.stats.workKilojoules),
-                unit: "kJ",
+                unit: "kcal",
                 accent: .yellow
             )
         }
@@ -254,6 +297,50 @@ public struct RideSummarySheet: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(TriTheme.cardBorder, lineWidth: 1))
     }
 
+    // MARK: - Route Map Preview
+
+    private func rideRouteMapCard(region: MKCoordinateRegion) -> some View {
+        let coords = rideRouteCoordinates
+        return TriGlassCard(accent: TriTheme.electricCyan) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Route Map", systemImage: "map.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(TriTheme.electricCyan)
+                    Spacer()
+                    Text(ride.routeName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Map(initialPosition: .region(region), interactionModes: [.pan, .zoom]) {
+                    MapPolyline(coordinates: coords)
+                        .stroke(TriTheme.electricCyan, lineWidth: 4)
+                    if let start = coords.first {
+                        Annotation("Start", coordinate: start) {
+                            Circle()
+                                .fill(TriTheme.runEmerald)
+                                .frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                        }
+                    }
+                    if let finish = coords.last {
+                        Annotation("Finish", coordinate: finish) {
+                            Circle()
+                                .fill(TriTheme.coralOrange)
+                                .frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                        }
+                    }
+                }
+                .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+                .frame(height: 175)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+
     // MARK: - Interactive Post-Ride Graphs
 
     private var interactiveGraphsCard: some View {
@@ -284,6 +371,8 @@ public struct RideSummarySheet: View {
                         powerAndHRChart
                     case .zones:
                         powerZonesChart
+                    case .hrZones:
+                        hrZonesChart
                     case .hrCompare:
                         chestVsWatchHRChart
                     case .elevation:
@@ -293,6 +382,50 @@ public struct RideSummarySheet: View {
                 .frame(height: 195)
                 .opacity(animateCharts ? 1 : 0.15)
             }
+        }
+    }
+
+    private var hrZonesChart: some View {
+        let hasHR = hrZoneBuckets.contains { $0.seconds > 0 }
+        return Group {
+            if hasHR {
+                Chart(hrZoneBuckets) { bucket in
+                    BarMark(
+                        x: .value("Pct", animateCharts ? bucket.fraction * 100.0 : 0),
+                        y: .value("Zone", bucket.zone.shortCode)
+                    )
+                    .foregroundStyle(hrZoneColor(bucket.zone))
+                    .cornerRadius(6)
+                    .annotation(position: .trailing) {
+                        Text("\(Int((bucket.fraction * 100).rounded()))% (\(formatShort(Int(bucket.seconds.rounded()))))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .chartXScale(domain: 0...100)
+                .chartXAxis(.hidden)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "heart.slash")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("Pair your Polar H10 or Apple Watch to see Heart Rate Zone distribution (Z1–Z5).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func hrZoneColor(_ zone: HeartRateZone) -> Color {
+        switch zone {
+        case .z1Recovery: return .gray
+        case .z2Aerobic: return .blue
+        case .z3Tempo: return TriTheme.runEmerald
+        case .z4Threshold: return .orange
+        case .z5Max: return TriTheme.healthPink
         }
     }
 

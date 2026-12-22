@@ -179,4 +179,124 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         }
         return merged
     }
+
+    /// Estimates active calories (kcal) using Compendium of Physical Activities METs scaled by
+    /// athlete body weight, workout duration, and 1–10 exertion score when direct sensor energy isn't available.
+    /// Formula: Active kcal = (MET - 1.0) × weightKg × hours
+    public static func estimatedActiveCalories(
+        discipline: TrainingDiscipline,
+        durationSeconds: TimeInterval,
+        weightKg: Double,
+        effortScore: Int?
+    ) -> Double {
+        let hours = max(0, durationSeconds) / 3600.0
+        let effortFactor = Double(max(1, min(10, effortScore ?? 6)) - 1) / 9.0 // 0.0 ... 1.0
+        let met: Double
+        switch discipline {
+        case .lifting:
+            met = 3.5 + effortFactor * 3.5   // 3.5 – 7.0 MET
+        case .swimming:
+            met = 6.0 + effortFactor * 4.5   // 6.0 – 10.5 MET
+        case .running:
+            met = 7.5 + effortFactor * 6.0   // 7.5 – 13.5 MET
+        case .cycling:
+            met = 5.5 + effortFactor * 6.5   // 5.5 – 12.0 MET
+        }
+        return max(1.0, (met - 1.0) * max(35.0, weightKg) * hours)
+    }
 }
+
+/// Standard 5-zone Heart Rate model (% of athlete Max HR) for both TriFlow rides and Apple Health imported workouts.
+public enum HeartRateZone: Int, CaseIterable, Identifiable, Sendable {
+    case z1Recovery = 1
+    case z2Aerobic = 2
+    case z3Tempo = 3
+    case z4Threshold = 4
+    case z5Max = 5
+
+    public var id: Int { rawValue }
+
+    public var shortCode: String { "Z\(rawValue)" }
+
+    public var title: String {
+        switch self {
+        case .z1Recovery: return "Z1 Recovery"
+        case .z2Aerobic: return "Z2 Aerobic"
+        case .z3Tempo: return "Z3 Tempo"
+        case .z4Threshold: return "Z4 Threshold"
+        case .z5Max: return "Z5 Peak"
+        }
+    }
+
+    public func bpmRange(maxHR: Int) -> String {
+        let m = Double(max(120, maxHR))
+        switch self {
+        case .z1Recovery: return "< \(Int((m * 0.60).rounded())) bpm"
+        case .z2Aerobic: return "\(Int((m * 0.60).rounded()))–\(Int((m * 0.70).rounded())) bpm"
+        case .z3Tempo: return "\(Int((m * 0.70).rounded()))–\(Int((m * 0.80).rounded())) bpm"
+        case .z4Threshold: return "\(Int((m * 0.80).rounded()))–\(Int((m * 0.90).rounded())) bpm"
+        case .z5Max: return "≥ \(Int((m * 0.90).rounded())) bpm"
+        }
+    }
+
+    public static func zone(forBPM bpm: Double, maxHR: Int) -> HeartRateZone {
+        let ratio = bpm / Double(max(120, maxHR))
+        switch ratio {
+        case ..<0.60: return .z1Recovery
+        case 0.60..<0.70: return .z2Aerobic
+        case 0.70..<0.80: return .z3Tempo
+        case 0.80..<0.90: return .z4Threshold
+        default: return .z5Max
+        }
+    }
+}
+
+/// Aggregated time & percentage spent in a single Heart Rate Zone.
+public struct HeartRateZoneBucket: Identifiable, Equatable, Sendable {
+    public let zone: HeartRateZone
+    public let seconds: Double
+    public let fraction: Double
+
+    public var id: Int { zone.rawValue }
+
+    public init(zone: HeartRateZone, seconds: Double, fraction: Double) {
+        self.zone = zone
+        self.seconds = seconds
+        self.fraction = fraction
+    }
+
+    /// Computes accurate time-in-zone from `(elapsedSeconds, bpm)` samples, weighting variable
+    /// Apple Watch sampling intervals cleanly (capped at 15s per sample interval).
+    public static func compute(
+        from timedBPM: [(elapsedSeconds: Double, bpm: Double)],
+        maxHR: Int
+    ) -> [HeartRateZoneBucket] {
+        var totals: [HeartRateZone: Double] = [:]
+        for z in HeartRateZone.allCases { totals[z] = 0 }
+
+        guard !timedBPM.isEmpty else {
+            return HeartRateZone.allCases.map { HeartRateZoneBucket(zone: $0, seconds: 0, fraction: 0) }
+        }
+
+        let sorted = timedBPM.sorted { $0.elapsedSeconds < $1.elapsedSeconds }
+        for i in 0..<sorted.count {
+            let dt: Double
+            if i + 1 < sorted.count {
+                dt = min(15.0, max(1.0, sorted[i + 1].elapsedSeconds - sorted[i].elapsedSeconds))
+            } else if i > 0 {
+                dt = min(15.0, max(1.0, sorted[i].elapsedSeconds - sorted[i - 1].elapsedSeconds))
+            } else {
+                dt = 5.0
+            }
+            let z = HeartRateZone.zone(forBPM: sorted[i].bpm, maxHR: maxHR)
+            totals[z, default: 0] += dt
+        }
+
+        let grandTotal = max(1.0, totals.values.reduce(0, +))
+        return HeartRateZone.allCases.map { z in
+            let secs = totals[z] ?? 0
+            return HeartRateZoneBucket(zone: z, seconds: secs, fraction: secs / grandTotal)
+        }
+    }
+}
+

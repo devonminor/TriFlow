@@ -55,6 +55,15 @@ public struct MainNavigationView: View {
                 .frame(minWidth: 520, minHeight: 620)
                 #endif
         }
+        .sheet(isPresented: $store.showSpotifySheet) {
+            SpotifyControllerSheet(spotify: store.spotifyService)
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 620)
+                #endif
+        }
+        .onOpenURL { url in
+            store.handleIncomingURL(url)
+        }
     }
 
     @ViewBuilder

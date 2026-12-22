@@ -27,6 +27,8 @@ targets:
           - CFBundleURLName: com.devonminor.triflow.strava
             CFBundleURLSchemes:
               - triflow
+        LSApplicationQueriesSchemes:
+          - spotify
         NSBluetoothAlwaysUsageDescription: "TriFlow connects via Bluetooth to your Wahoo KICKR CORE II trainer, Polar H10 heart rate strap, and virtual shifting controllers."
         NSHealthShareUsageDescription: "TriFlow reads your heart rate, sleep, and workout history from Apple Health to personalize training."
         NSHealthUpdateUsageDescription: "TriFlow saves your indoor cycling workouts, power, cadence, heart rate, and Apple Fitness Exertion Level (1–10) to Apple Health."

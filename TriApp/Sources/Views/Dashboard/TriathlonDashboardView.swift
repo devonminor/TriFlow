@@ -1,9 +1,16 @@
 import SwiftUI
 import SwiftData
+import Charts
+import MapKit
 import TriCore
 
+private struct CalendarDaySelection: Identifiable {
+    let id: String
+}
+
 /// Flagship Triathlon Multi-Sport Hub showing all 4 disciplines (Strength, Swim, Run, Bike),
-/// weekly target completion ring, Apple Health workout ingestion, Quick Log with Effort Score,
+/// interactive past/future Training Calendar with Missed-Day reasons & External AI scheduling,
+/// Apple Health workout ingestion, Quick Log with Effort Score & active calories,
 /// and 1-tap launch into the Wahoo KICKR CORE II Smart Trainer.
 public struct TriathlonDashboardView: View {
     @Environment(\.modelContext) private var modelContext
@@ -13,6 +20,8 @@ public struct TriathlonDashboardView: View {
     @State private var selectedDisciplineFilter: TrainingDiscipline? = nil
     @State private var quickLogDiscipline: TrainingDiscipline? = nil
     @State private var selectedActivity: MultiSportSession? = nil
+    @State private var selectedDayKey: CalendarDaySelection? = nil
+    @State private var showAIScheduleSheet = false
     @State private var isRefreshingHealth = false
 
     public init() {}
@@ -30,6 +39,7 @@ public struct TriathlonDashboardView: View {
                 continue
             }
             if existingIDs.contains(ride.id) { continue }
+            let estimatedKcal = (Double(ride.averagePowerWatts) * ride.durationSeconds) / 1000.0
             combined.append(
                 MultiSportSession(
                     id: ride.id,
@@ -38,6 +48,7 @@ public struct TriathlonDashboardView: View {
                     startDate: ride.startDate,
                     durationSeconds: ride.durationSeconds,
                     distanceMeters: ride.distanceMeters,
+                    activeCalories: estimatedKcal > 1 ? estimatedKcal : nil,
                     averagePowerWatts: ride.averagePowerWatts,
                     effortScore: ride.effortScore,
                     source: "TriFlow"
@@ -88,6 +99,12 @@ public struct TriathlonDashboardView: View {
             VStack(alignment: .leading, spacing: 24) {
                 headerCard
                 disciplinesGrid
+                TrainingCalendarCard(
+                    completedSessions: allSessions,
+                    onSelectCompletedSession: { selectedActivity = $0 },
+                    onSelectDayKey: { selectedDayKey = CalendarDaySelection(id: $0) },
+                    onOpenAISchedule: { showAIScheduleSheet = true }
+                )
                 nextUpRecommendationCard
                 recentActivitySection
             }
@@ -115,6 +132,26 @@ public struct TriathlonDashboardView: View {
             QuickLogSessionSheet(discipline: discipline)
                 .environmentObject(store)
         }
+        .sheet(item: $selectedDayKey) { selection in
+            let daySessions = allSessions.filter { CalendarDayKey.key(for: $0.startDate) == selection.id }
+            CalendarDayDetailSheet(
+                dayKey: selection.id,
+                completedSessions: daySessions,
+                onSelectCompletedSession: { selectedActivity = $0 },
+                onOpenAISchedule: { showAIScheduleSheet = true }
+            )
+            .environmentObject(store)
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 560)
+            #endif
+        }
+        .sheet(isPresented: $showAIScheduleSheet) {
+            ExternalAIScheduleSheet()
+                .environmentObject(store)
+                #if os(macOS)
+                .frame(minWidth: 480, minHeight: 620)
+                #endif
+        }
         .sheet(item: $selectedActivity) { session in
             if let matchingRide = savedRides.first(where: { $0.id == session.id }),
                let record = matchingRide.decodeRecord() {
@@ -123,6 +160,13 @@ public struct TriathlonDashboardView: View {
             } else {
                 MultiSportActivityDetailSheet(session: session)
                     .environmentObject(store)
+            }
+        }
+        .onAppear {
+            if let capActivity = store.visualCaptureActivity {
+                selectedActivity = capActivity
+            } else if let capDay = store.visualCaptureDayKey {
+                selectedDayKey = CalendarDaySelection(id: capDay)
             }
         }
         .task {
@@ -548,12 +592,21 @@ private struct QuickLogSessionSheet: View {
             distanceMeters = nil
         }
 
+        let durationSecs = Double(durationMinutes * 60)
+        let activeKcal = MultiSportSession.estimatedActiveCalories(
+            discipline: discipline,
+            durationSeconds: durationSecs,
+            weightKg: store.settings.weightKg,
+            effortScore: effortScore
+        )
+
         let session = MultiSportSession(
             discipline: discipline,
             title: title.isEmpty ? "\(discipline.displayName) Session" : title,
-            startDate: Date().addingTimeInterval(-Double(durationMinutes * 60)),
-            durationSeconds: Double(durationMinutes * 60),
+            startDate: Date().addingTimeInterval(-durationSecs),
+            durationSeconds: durationSecs,
             distanceMeters: distanceMeters,
+            activeCalories: activeKcal,
             effortScore: effortScore,
             notes: notes,
             source: "TriFlow"
@@ -563,30 +616,83 @@ private struct QuickLogSessionSheet: View {
 
         if syncToHealth && store.healthKitService.isAvailableOnThisDevice {
             do {
-                _ = try await store.healthKitService.syncMultiSportSession(session)
-                store.showToast("Saved \(discipline.displayName) + Effort \(effortScore)/10 to Apple Health")
+                _ = try await store.healthKitService.syncMultiSportSession(session, athleteWeightKg: store.settings.weightKg)
+                store.showToast("Saved \(discipline.displayName) (\(Int(activeKcal.rounded())) kcal, Effort \(effortScore)/10) to Apple Health")
             } catch {
                 store.showToast("Saved locally (\(error.localizedDescription))")
             }
         } else {
-            store.showToast("Logged \(discipline.displayName) session")
+            store.showToast("Logged \(discipline.displayName) (\(Int(activeKcal.rounded())) kcal)")
         }
         dismiss()
     }
 }
 
-/// Detailed activity breakdown sheet when tapping any multi-sport session on the Training tab.
+/// Detailed activity breakdown sheet when tapping any multi-sport session on the Training tab or Calendar.
+/// Loads Apple Health time-series telemetry (Heart Rate, Z1–Z5 HR Zones, Power, Speed/Pace) and GPS Route Map (`HKWorkoutRoute`).
 private struct MultiSportActivityDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: TriFlowStore
 
     let session: MultiSportSession
 
+    @State private var telemetry = WorkoutTelemetryDetail()
+    @State private var isLoadingTelemetry = true
+    @State private var selectedChartTab: ActivityGraphTab = .heartRate
+
+    private enum ActivityGraphTab: String, CaseIterable, Identifiable {
+        case heartRate = "HR"
+        case hrZones = "HR Zones"
+        case power = "Power"
+        case speed = "Pace/Spd"
+
+        var id: String { rawValue }
+    }
+
     private var units: UnitSystem { store.settings.unitSystem }
     private var accent: Color { TriTheme.color(for: session.discipline) }
 
     private var endDate: Date {
         session.startDate.addingTimeInterval(session.durationSeconds)
+    }
+
+    private var availableTabs: [ActivityGraphTab] {
+        var tabs: [ActivityGraphTab] = []
+        if telemetry.heartRatePoints.count >= 2 {
+            tabs.append(.heartRate)
+            tabs.append(.hrZones)
+        }
+        if telemetry.powerPoints.count >= 2 {
+            tabs.append(.power)
+        }
+        if telemetry.speedPoints.count >= 2 {
+            tabs.append(.speed)
+        }
+        return tabs
+    }
+
+    private var hrZoneBuckets: [HeartRateZoneBucket] {
+        let samples = telemetry.heartRatePoints.map { ($0.elapsedMinutes * 60.0, $0.value) }
+        return HeartRateZoneBucket.compute(from: samples, maxHR: store.settings.maxHeartRate)
+    }
+
+    private var routeMapCoordinates: [CLLocationCoordinate2D] {
+        telemetry.routeCoordinates.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+    }
+
+    private var routeCameraRegion: MKCoordinateRegion? {
+        let coords = routeMapCoordinates
+        guard coords.count >= 2 else { return nil }
+        let lats = coords.map(\.latitude)
+        let lons = coords.map(\.longitude)
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else { return nil }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2.0, longitude: (minLon + maxLon) / 2.0)
+        let span = MKCoordinateSpan(
+            latitudeDelta: max(0.004, (maxLat - minLat) * 1.45),
+            longitudeDelta: max(0.004, (maxLon - minLon) * 1.45)
+        )
+        return MKCoordinateRegion(center: center, span: span)
     }
 
     private var formattedDuration: String {
@@ -633,6 +739,16 @@ private struct MultiSportActivityDetailSheet: View {
             return ("SWIM PACE", String(format: "%d:%02d /100%@", mins, secs, units == .imperial ? "yd" : "m"))
         case .lifting:
             return nil
+        }
+    }
+
+    private var calorieSourceExplanation: String {
+        if session.source.contains("TriFlow") && session.discipline == .cycling {
+            return "Active calories calculated from power-meter mechanical work (1 kJ ≈ 1 kcal) and written to Apple Health."
+        } else if session.source.contains("TriFlow") {
+            return "Active calories estimated from \(session.discipline.displayName) METs × body weight × exertion level and synced to Apple Health."
+        } else {
+            return "Active calories imported directly from \(session.source) via Apple Health."
         }
     }
 
@@ -683,11 +799,31 @@ private struct MultiSportActivityDetailSheet: View {
                             detailTile(label: "AVG HEART RATE", value: "\(hr) bpm", accent: TriTheme.healthPink)
                         }
                         if let kcal = session.activeCalories, kcal > 0 {
-                            detailTile(label: "ACTIVE ENERGY", value: "\(Int(kcal.rounded())) kcal", accent: TriTheme.coralOrange)
+                            detailTile(label: "ACTIVE CALORIES", value: "\(Int(kcal.rounded())) kcal", accent: TriTheme.coralOrange)
                         }
                         if let effort = session.effortScore {
                             detailTile(label: "EXERTION LEVEL", value: "\(effort) / 10", accent: TriTheme.coralOrange)
                         }
+                    }
+
+                    // GPS Route Map Card (when workout contains GPS coordinates)
+                    if let region = routeCameraRegion, telemetry.hasRouteMap {
+                        routeMapCard(region: region)
+                    }
+
+                    // Time-Series Graphs & Z1–Z5 Heart Rate Zones
+                    if isLoadingTelemetry {
+                        TriGlassCard {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Loading workout telemetry & GPS route from Apple Health...")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else if !availableTabs.isEmpty {
+                        telemetryGraphsCard
                     }
 
                     // Effort Scale Bar
@@ -713,7 +849,7 @@ private struct MultiSportActivityDetailSheet: View {
                         }
                     }
 
-                    // Source & Deduplication Metadata
+                    // Source, Calorie Calculation & Deduplication Metadata
                     TriGlassCard {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -727,6 +863,9 @@ private struct MultiSportActivityDetailSheet: View {
                                     .padding(.vertical, 4)
                                     .background(Color.white.opacity(0.1), in: Capsule())
                             }
+                            Text(calorieSourceExplanation)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                             if session.source.contains("+") {
                                 Text("Automatically deduplicated and merged overlapping workout entries so your weekly totals stay accurate.")
                                     .font(.caption2)
@@ -766,7 +905,252 @@ private struct MultiSportActivityDetailSheet: View {
                         .bold()
                 }
             }
+            .task {
+                isLoadingTelemetry = true
+                if let seeded = store.visualCaptureTelemetry {
+                    telemetry = seeded
+                } else {
+                    telemetry = await store.healthKitService.fetchWorkoutTelemetryDetail(for: session)
+                }
+                if let firstTab = availableTabs.first {
+                    selectedChartTab = firstTab
+                }
+                isLoadingTelemetry = false
+            }
         }
+    }
+
+    // MARK: - GPS Route Map Card
+
+    private func routeMapCard(region: MKCoordinateRegion) -> some View {
+        let coords = routeMapCoordinates
+        return TriGlassCard(accent: TriTheme.electricCyan) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("GPS Route Map", systemImage: "map.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(TriTheme.electricCyan)
+                    Spacer()
+                    if let distStr = formattedDistance {
+                        Text(distStr)
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Map(initialPosition: .region(region), interactionModes: [.pan, .zoom]) {
+                    MapPolyline(coordinates: coords)
+                        .stroke(TriTheme.electricCyan, lineWidth: 4)
+                    if let start = coords.first {
+                        Annotation("Start", coordinate: start) {
+                            Circle()
+                                .fill(TriTheme.runEmerald)
+                                .frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                        }
+                    }
+                    if let finish = coords.last {
+                        Annotation("Finish", coordinate: finish) {
+                            Circle()
+                                .fill(TriTheme.coralOrange)
+                                .frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                        }
+                    }
+                }
+                .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+                .frame(height: 190)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+
+    // MARK: - Time-Series Telemetry & Heart Rate Zones Card
+
+    private var telemetryGraphsCard: some View {
+        TriGlassCard(accent: accent) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label("Telemetry & Zones", systemImage: "chart.xyaxis.line")
+                        .font(.headline)
+                    Spacer()
+                    Text("Max HR \(store.settings.maxHeartRate)")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.secondary)
+                }
+
+                Picker("Telemetry Graph", selection: $selectedChartTab) {
+                    ForEach(availableTabs) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                switch selectedChartTab {
+                case .heartRate:
+                    seriesLineChart(
+                        points: telemetry.heartRatePoints,
+                        seriesName: "Heart Rate",
+                        unitLabel: "bpm",
+                        color: TriTheme.healthPink
+                    )
+                case .hrZones:
+                    hrZonesChart
+                case .power:
+                    seriesLineChart(
+                        points: telemetry.powerPoints,
+                        seriesName: "Power",
+                        unitLabel: "W",
+                        color: TriTheme.electricCyan
+                    )
+                case .speed:
+                    speedOrPaceChart
+                }
+            }
+        }
+    }
+
+    private func seriesLineChart(
+        points: [WorkoutSeriesPoint],
+        seriesName: String,
+        unitLabel: String,
+        color: Color
+    ) -> some View {
+        let vals = points.map(\.value)
+        let minVal = vals.min() ?? 0
+        let avgVal = vals.isEmpty ? 0 : vals.reduce(0, +) / Double(vals.count)
+        let maxVal = vals.max() ?? 0
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                miniStat(label: "MIN", value: "\(Int(minVal.rounded())) \(unitLabel)", color: .secondary)
+                miniStat(label: "AVG", value: "\(Int(avgVal.rounded())) \(unitLabel)", color: color)
+                miniStat(label: "MAX", value: "\(Int(maxVal.rounded())) \(unitLabel)", color: .white)
+                Spacer()
+            }
+
+            Chart(points) { pt in
+                AreaMark(
+                    x: .value("Minutes", pt.elapsedMinutes),
+                    y: .value(seriesName, pt.value)
+                )
+                .foregroundStyle(LinearGradient(colors: [color.opacity(0.36), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Minutes", pt.elapsedMinutes),
+                    y: .value(seriesName, pt.value),
+                    series: .value("Metric", seriesName)
+                )
+                .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            .chartXAxisLabel("Minutes")
+            .frame(height: 185)
+        }
+    }
+
+    private var speedOrPaceChart: some View {
+        let displayPoints: [WorkoutSeriesPoint] = telemetry.speedPoints.map { pt in
+            let dispSpeed = units.formatSpeed(metersPerSecond: pt.value)
+            return WorkoutSeriesPoint(id: pt.id, elapsedMinutes: pt.elapsedMinutes, value: dispSpeed)
+        }
+        let vals = displayPoints.map(\.value)
+        let avgVal = vals.isEmpty ? 0 : vals.reduce(0, +) / Double(vals.count)
+        let maxVal = vals.max() ?? 0
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                miniStat(label: "AVG", value: String(format: "%.1f %@", avgVal, units.speedSymbol), color: TriTheme.runEmerald)
+                miniStat(label: "PEAK", value: String(format: "%.1f %@", maxVal, units.speedSymbol), color: .white)
+                Spacer()
+            }
+
+            Chart(displayPoints) { pt in
+                AreaMark(
+                    x: .value("Minutes", pt.elapsedMinutes),
+                    y: .value("Speed", pt.value)
+                )
+                .foregroundStyle(LinearGradient(colors: [TriTheme.runEmerald.opacity(0.36), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Minutes", pt.elapsedMinutes),
+                    y: .value("Speed", pt.value),
+                    series: .value("Metric", "Speed")
+                )
+                .foregroundStyle(TriTheme.runEmerald)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            .chartXAxisLabel("Minutes")
+            .frame(height: 185)
+        }
+    }
+
+    private var hrZonesChart: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Chart(hrZoneBuckets) { bucket in
+                BarMark(
+                    x: .value("Percent", bucket.fraction * 100.0),
+                    y: .value("Zone", bucket.zone.shortCode)
+                )
+                .foregroundStyle(hrZoneColor(bucket.zone))
+                .cornerRadius(6)
+                .annotation(position: .trailing) {
+                    Text("\(Int((bucket.fraction * 100).rounded()))% (\(formatShortDuration(bucket.seconds)))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .chartXScale(domain: 0...100)
+            .chartXAxis(.hidden)
+            .frame(height: 165)
+
+            VStack(spacing: 5) {
+                ForEach(hrZoneBuckets) { bucket in
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(hrZoneColor(bucket.zone))
+                            .frame(width: 7, height: 7)
+                        Text(bucket.zone.title)
+                            .font(.caption2.bold())
+                        Text(bucket.zone.bpmRange(maxHR: store.settings.maxHeartRate))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(formatShortDuration(bucket.seconds)) • \(Int((bucket.fraction * 100).rounded()))%")
+                            .font(.caption2.bold().monospacedDigit())
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private func miniStat(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(color)
+        }
+    }
+
+    private func hrZoneColor(_ zone: HeartRateZone) -> Color {
+        switch zone {
+        case .z1Recovery: return .gray
+        case .z2Aerobic: return .blue
+        case .z3Tempo: return TriTheme.runEmerald
+        case .z4Threshold: return .orange
+        case .z5Max: return TriTheme.healthPink
+        }
+    }
+
+    private func formatShortDuration(_ sec: Double) -> String {
+        let total = Int(sec.rounded())
+        let m = total / 60
+        let s = total % 60
+        return m > 0 ? String(format: "%dm %02ds", m, s) : "\(s)s"
     }
 
     private func detailTile(label: String, value: String, accent: Color) -> some View {

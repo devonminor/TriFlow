@@ -55,6 +55,11 @@ public struct RideCockpitView: View {
                 // Active on-screen GPX text cue OR structured workout coaching cue
                 if engine.isRiding {
                     activeCueBanner
+                    if store.spotifyService.isConnected || store.spotifyService.playback.hasTrack {
+                        SpotifyRideMiniBar(spotify: store.spotifyService) {
+                            store.showSpotifySheet = true
+                        }
+                    }
                 }
 
                 if engine.isRiding {
@@ -77,6 +82,14 @@ public struct RideCockpitView: View {
             .padding(.vertical, 10)
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            if store.spotifyService.isConnected {
+                store.spotifyService.startPolling()
+            }
+        }
+        .onDisappear {
+            store.spotifyService.stopPolling()
+        }
         .sheet(isPresented: $showSensorSheet) {
             NavigationStack {
                 SensorPairingView(sensors: sensors)
@@ -215,9 +228,29 @@ public struct RideCockpitView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 260)
+            .frame(maxWidth: 235)
 
             Spacer(minLength: 4)
+
+            Button {
+                store.showSpotifySheet = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "music.note")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                    if store.spotifyService.playback.isPlaying {
+                        Circle()
+                            .fill(Color(red: 0.11, green: 0.73, blue: 0.33))
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Spotify DJ")
 
             Button {
                 showSensorSheet = true
