@@ -438,7 +438,7 @@ final class TriCoreTests: XCTestCase {
 
         let structured = imported.workouts[0].toStructuredCyclingWorkout(ftpWatts: 196)
         XCTAssertEqual(structured.title, "Sweet Spot 2x15m")
-        XCTAssertEqual(structured.intervals.count, 3)
+        XCTAssertEqual(structured.steps.count, 3)
 
         // Verify base64url deep-link import works too
         let compactJSON = #"{"source_ai":"ChatGPT","workouts":[{"date":"2026-12-28","discipline":"swim","title":"1800yd Endurance","duration_minutes":40}]}"#

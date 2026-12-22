@@ -132,7 +132,7 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
     public var notes: String
     public var sourceAI: String
     public var isCompleted: Bool
-    public var intervals: [WorkoutInterval]?
+    public var steps: [WorkoutStep]?
 
     public init(
         id: UUID = UUID(),
@@ -145,7 +145,7 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
         notes: String = "",
         sourceAI: String = "Manual",
         isCompleted: Bool = false,
-        intervals: [WorkoutInterval]? = nil
+        steps: [WorkoutStep]? = nil
     ) {
         self.id = id
         self.dayKey = dayKey
@@ -157,7 +157,7 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
         self.notes = notes
         self.sourceAI = sourceAI
         self.isCompleted = isCompleted
-        self.intervals = intervals
+        self.steps = steps
     }
 
     public var date: Date {
@@ -167,28 +167,28 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
     /// Converts a scheduled cycling session into a playable `StructuredWorkout` for the Wahoo KICKR CORE II.
     public func toStructuredCyclingWorkout(ftpWatts: Int) -> StructuredWorkout {
         let safeFTP = max(80, ftpWatts)
-        if let customIntervals = intervals, !customIntervals.isEmpty {
+        if let customSteps = steps, !customSteps.isEmpty {
             return StructuredWorkout(
                 title: title,
-                description: notes.isEmpty ? "Scheduled via \(sourceAI)" : notes,
                 author: sourceAI,
-                intervals: customIntervals
+                description: notes.isEmpty ? "Scheduled via \(sourceAI)" : notes,
+                steps: customSteps
             )
         }
         let targetW = targetPowerWatts ?? Int(Double(safeFTP) * 0.78)
         let pct = max(0.45, min(1.30, Double(targetW) / Double(safeFTP)))
-        let totalSecs = max(600, plannedDurationMinutes * 60)
-        let warmupSecs = min(480, totalSecs / 6)
-        let cooldownSecs = min(300, totalSecs / 8)
-        let mainSecs = max(300, totalSecs - warmupSecs - cooldownSecs)
+        let totalSecs = TimeInterval(max(600, plannedDurationMinutes * 60))
+        let warmupSecs = min(480.0, totalSecs / 6.0)
+        let cooldownSecs = min(300.0, totalSecs / 8.0)
+        let mainSecs = max(300.0, totalSecs - warmupSecs - cooldownSecs)
         return StructuredWorkout(
             title: title,
-            description: notes.isEmpty ? "Scheduled via \(sourceAI)" : notes,
             author: sourceAI,
-            intervals: [
-                WorkoutInterval(name: "Warm-up", durationSeconds: warmupSecs, startPowerFTPPercent: 0.52, endPowerFTPPercent: pct, cadenceTargetRPM: 85),
-                WorkoutInterval(name: targetIntensityLabel.isEmpty ? "Main Set" : targetIntensityLabel, durationSeconds: mainSecs, startPowerFTPPercent: pct, endPowerFTPPercent: pct, cadenceTargetRPM: 88),
-                WorkoutInterval(name: "Cool-down", durationSeconds: cooldownSecs, startPowerFTPPercent: pct * 0.85, endPowerFTPPercent: 0.48, cadenceTargetRPM: 82)
+            description: notes.isEmpty ? "Scheduled via \(sourceAI)" : notes,
+            steps: [
+                WorkoutStep(kind: .warmup, name: "Warm-up", durationSeconds: warmupSecs, startPowerFractionFTP: 0.52, endPowerFractionFTP: pct, targetCadenceRPM: 85),
+                WorkoutStep(kind: .steady, name: targetIntensityLabel.isEmpty ? "Main Set" : targetIntensityLabel, durationSeconds: mainSecs, startPowerFractionFTP: pct, endPowerFractionFTP: pct, fixedWatts: targetPowerWatts, targetCadenceRPM: 88),
+                WorkoutStep(kind: .cooldown, name: "Cool-down", durationSeconds: cooldownSecs, startPowerFractionFTP: pct * 0.85, endPowerFractionFTP: 0.48, targetCadenceRPM: 82)
             ]
         )
     }
