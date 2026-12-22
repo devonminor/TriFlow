@@ -60,6 +60,7 @@ public final class TriFlowStore: ObservableObject {
         self.watchBridge = WatchConnectivityBridge()
 
         wireWatchConnectivity()
+        VisualCaptureHarness.applyIfRequested(to: self)
     }
 
     private func wireWatchConnectivity() {

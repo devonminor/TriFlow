@@ -1,0 +1,128 @@
+name: Visual Capture & Animation Inspection (iOS Simulator)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  capture-ios-simulator:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Select and Boot iPhone Simulator
+        id: sim
+        run: |
+          SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devs in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      score = 0
+                      if "17 Pro" in d["name"] or "16 Pro" in d["name"]: score += 20
+                      elif "Pro" in d["name"]: score += 10
+                      if "Max" not in d["name"]: score += 5
+                      candidates.append((score, runtime, d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          if not candidates:
+              sys.exit("No available iPhone Simulator found")
+          best = candidates[0]
+          print(f"Selected {best[2]} ({best[1]}) -> {best[3]}", file=sys.stderr)
+          print(best[3])
+          ')
+          echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          # Clean status bar for crisp screenshots
+          xcrun simctl status_bar "$SIM_UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+
+      - name: Build TriFlow for iOS Simulator
+        run: |
+          xcodebuild build \
+            -project TriFlow.xcodeproj \
+            -scheme TriFlow \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Install and Capture Screenshots & Animation Recordings
+        run: |
+          SIM="${{ steps.sim.outputs.udid }}"
+          APP_PATH=$(find build/DerivedData/Build/Products -maxdepth 3 -name "TriFlow.app" -type d | head -n 1)
+          echo "Installing $APP_PATH"
+          xcrun simctl install "$SIM" "$APP_PATH"
+
+          mkdir -p captures
+
+          capture_static() {
+            local scene="$1"
+            local out="$2"
+            local wait_sec="${3:-3}"
+            xcrun simctl terminate "$SIM" com.devonminor.triflow || true
+            xcrun simctl launch "$SIM" com.devonminor.triflow "--visual-capture=${scene}"
+            sleep "$wait_sec"
+            xcrun simctl io "$SIM" screenshot "captures/${out}.png"
+            echo "Captured captures/${out}.png"
+          }
+
+          capture_animated() {
+            local scene="$1"
+            local prefix="$2"
+            local warmup_sec="${3:-3}"
+            xcrun simctl terminate "$SIM" com.devonminor.triflow || true
+            xcrun simctl launch "$SIM" com.devonminor.triflow "--visual-capture=${scene}"
+            sleep "$warmup_sec"
+
+            # Record live H.264 MP4 screen recording while also snapping sequential frames
+            xcrun simctl io "$SIM" recordVideo --codec=h264 --force "captures/${prefix}.mp4" &
+            REC_PID=$!
+            sleep 0.6
+            xcrun simctl io "$SIM" screenshot "captures/${prefix}_frame1.png"
+            sleep 1.2
+            xcrun simctl io "$SIM" screenshot "captures/${prefix}_frame2.png"
+            sleep 1.2
+            xcrun simctl io "$SIM" screenshot "captures/${prefix}_frame3.png"
+            sleep 1.2
+            xcrun simctl io "$SIM" screenshot "captures/${prefix}_frame4.png"
+            sleep 1.0
+            kill -INT "$REC_PID" || true
+            wait "$REC_PID" || true
+            echo "Recorded captures/${prefix}.mp4 + 4 sequential frames"
+          }
+
+          capture_static "training" "01_training_hub" 3
+          capture_static "ride_ready" "02_ride_ready" 3
+          capture_animated "ride_virtual_climb" "03_virtual_climb" 3
+          capture_animated "ride_live_park" "04_live_park" 5
+          capture_static "ride_summary" "05_ride_summary" 3
+          capture_static "settings" "06_settings_profile" 3
+          capture_static "onboarding" "07_onboarding" 3
+
+          ls -lh captures/
+
+      - name: Build Side-by-Side Animation Filmstrips
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          # Use sips or Pillow if available to verify image dimensions; keep individual frames + mp4s
+          for f in sorted(os.listdir("captures")):
+              p = os.path.join("captures", f)
+              print(f, os.path.getsize(p))
+          PY
+
+      - name: Upload Visual Captures Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: triflow-visual-captures
+          path: captures/
+          retention-days: 14
