@@ -1,11 +1,14 @@
 import SwiftUI
 import SwiftData
+import Charts
 import TriCore
 
-/// Post-ride summary sheet featuring:
-/// - Apple Fitness Exertion Level (1–10) selector (synced via iOS 18 `HKQuantityType(.workoutEffortScore)`)
-/// - Polar H10 Chest Strap vs Apple Watch Optical HR accuracy comparison
-/// - One-tap Save, Apple Health / Fitness sync, Strava FIT upload, and local `.fit` export
+/// Celebratory post-ride summary screen featuring:
+/// - Animated completion badge & celebratory burst particles
+/// - Interactive Swift Charts: Power/HR/Cadence/Elevation timeline, Power Zone Distribution (Z1–Z6),
+///   and Polar H10 Chest Strap vs Apple Watch Optical HR comparison graph
+/// - Tactile Apple Fitness Exertion Level (1–10) picker synced via iOS 18 `workoutEffortScore`
+/// - One-tap Apple Health/Fitness sync and Strava FIT upload
 public struct RideSummarySheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -16,106 +19,88 @@ public struct RideSummarySheet: View {
     @State private var isSyncingStrava = false
     @State private var statusBanner: String?
 
+    // Celebration animation states
+    @State private var showCelebration = false
+    @State private var pulseRing = false
+    @State private var animateCharts = false
+
+    // Chart metric selector
+    @State private var selectedChartTab: SummaryChartTab = .powerAndHR
+
     public init(ride: RideRecord) {
         self._ride = State(initialValue: ride)
     }
 
+    private enum SummaryChartTab: String, CaseIterable, Identifiable {
+        case powerAndHR = "Power & HR"
+        case zones = "Zones"
+        case hrCompare = "Chest vs Watch"
+        case elevation = "Elevation"
+
+        var id: String { rawValue }
+    }
+
     private var units: UnitSystem { store.settings.unitSystem }
+
+    /// Downsample long rides to <= 180 points for silky-smooth Swift Charts rendering.
+    private var chartSamples: [RideSample] {
+        let raw = ride.samples
+        guard raw.count > 180 else { return raw }
+        let strideStep = max(1, raw.count / 180)
+        return stride(from: 0, to: raw.count, by: strideStep).map { raw[$0] }
+    }
+
+    private struct ZoneBucket: Identifiable {
+        let zone: PowerZone
+        let seconds: Int
+        let fraction: Double
+        var id: Int { zone.rawValue }
+    }
+
+    private var powerZoneBuckets: [ZoneBucket] {
+        let total = max(1, ride.samples.count)
+        let ftp = max(50, store.settings.ftpWatts)
+        var counts: [PowerZone: Int] = [:]
+        for z in PowerZone.allCases { counts[z] = 0 }
+        for s in ride.samples {
+            let z = PowerZone.zone(forWatts: s.powerWatts, ftp: ftp)
+            counts[z, default: 0] += 1
+        }
+        return PowerZone.allCases.map { z in
+            let secs = counts[z] ?? 0
+            return ZoneBucket(zone: z, seconds: secs, fraction: Double(secs) / Double(total))
+        }
+    }
+
+    private var hasDualHeartRate: Bool {
+        ride.samples.contains { $0.chestHeartRateBPM != nil && $0.watchHeartRateBPM != nil }
+    }
 
     public var body: some View {
         NavigationStack {
-            Form {
-                Section("Ride Title & Notes") {
-                    TextField("Ride Title", text: $ride.title)
-                    TextField("How did your legs feel?", text: $ride.notes, axis: .vertical)
-                        .lineLimit(2...4)
-                }
+            ZStack {
+                TriTheme.heroBackground
 
-                Section("Performance Summary") {
-                    LabeledContent("Duration", value: formatDuration(ride.stats.durationSeconds))
-                    LabeledContent("Distance", value: String(format: "%.2f %@", units.formatDistance(meters: ride.stats.distanceMeters), units.distanceSymbol))
-                    LabeledContent("Elevation Gain", value: String(format: "%.0f %@", units.formatElevation(meters: ride.stats.elevationGainMeters), units.elevationSymbol))
-                    LabeledContent("Avg / Normalized Power", value: "\(ride.stats.averagePowerWatts) W / \(ride.stats.normalizedPowerWatts) W")
-                    LabeledContent("Intensity Factor / TSS", value: String(format: "%.2f IF • %.0f TSS", ride.stats.intensityFactor, ride.stats.trainingStressScore))
-                    LabeledContent("Work / Energy", value: String(format: "%.0f kJ (≈ kcal)", ride.stats.workKilojoules))
-                }
-
-                Section("Apple Fitness Exertion Level (1–10)") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Effort Rating: \(ride.effortScore) / 10")
-                                .font(.headline)
-                            Spacer()
-                            Text(effortDescriptor(ride.effortScore))
-                                .font(.subheadline.bold())
-                                .foregroundStyle(effortColor(ride.effortScore))
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 18) {
+                        celebrationHeroBanner
+                        headlineMetricsGrid
+                        if !ride.samples.isEmpty {
+                            interactiveGraphsCard
                         }
-                        Slider(
-                            value: Binding(
-                                get: { Double(ride.effortScore) },
-                                set: { ride.effortScore = Int($0.rounded()) }
-                            ),
-                            in: 1...10,
-                            step: 1
-                        )
-                        .tint(effortColor(ride.effortScore))
-                        Text("Pre-suggested from your Intensity Factor (\(String(format: "%.2f", ride.stats.intensityFactor))). Synced directly to Apple Fitness via HealthKit `workoutEffortScore`.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        effortScoreCard
+                        detailsAndNotesCard
+                        syncDestinationsCard
                     }
+                    .padding()
                 }
-
-                if ride.stats.averageChestHeartRateBPM != nil || ride.stats.averageWatchHeartRateBPM != nil {
-                    Section("Heart Rate Comparison (Chest Strap vs Apple Watch)") {
-                        if let chest = ride.stats.averageChestHeartRateBPM {
-                            LabeledContent("Polar H10 (Chest Avg / Max)", value: "\(chest) / \(ride.stats.maxChestHeartRateBPM ?? chest) bpm")
-                        }
-                        if let watch = ride.stats.averageWatchHeartRateBPM {
-                            LabeledContent("Apple Watch (Wrist Avg)", value: "\(watch) bpm")
-                        }
-                        if let diff = ride.stats.meanWatchVsChestHRDifference {
-                            LabeledContent("Mean Abs Difference", value: String(format: "±%.1f bpm", diff))
-                        }
-                    }
-                }
-
-                Section("Sync Destinations") {
-                    Button {
-                        Task { await saveAndSync(syncHealth: true, syncStrava: false) }
-                    } label: {
-                        HStack {
-                            Label(
-                                ride.syncedToHealthKit ? "Synced to Apple Health & Fitness" : "Save & Sync to Apple Health (with Effort \(ride.effortScore)/10)",
-                                systemImage: ride.syncedToHealthKit ? "checkmark.circle.fill" : "heart.text.square.fill"
-                            )
-                            Spacer()
-                            if isSyncingHealth { ProgressView() }
-                        }
-                    }
-                    .disabled(isSyncingHealth || ride.syncedToHealthKit)
-
-                    Button {
-                        Task { await saveAndSync(syncHealth: false, syncStrava: true) }
-                    } label: {
-                        HStack {
-                            Label(
-                                ride.syncedToStrava ? "Uploaded to Strava" : "Upload FIT to Strava",
-                                systemImage: ride.syncedToStrava ? "checkmark.circle.fill" : "arrow.up.circle.fill"
-                            )
-                            Spacer()
-                            if isSyncingStrava { ProgressView() }
-                        }
-                    }
-                    .disabled(isSyncingStrava || ride.syncedToStrava)
-
-                    if let statusBanner {
-                        Text(statusBanner)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Ride Summary")
+            .preferredColorScheme(.dark)
+            .navigationTitle("Ride Complete")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Discard", role: .destructive) {
@@ -134,10 +119,441 @@ public struct RideSummarySheet: View {
                             dismiss()
                         }
                     }
+                    .bold()
+                }
+            }
+            .onAppear {
+                withAnimation(.spring(response: 0.65, dampingFraction: 0.68)) {
+                    showCelebration = true
+                }
+                withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                    pulseRing = true
+                }
+                withAnimation(.easeOut(duration: 0.9).delay(0.18)) {
+                    animateCharts = true
                 }
             }
         }
     }
+
+    // MARK: - Celebratory Animated Banner
+
+    private var celebrationHeroBanner: some View {
+        ZStack {
+            // Subtle celebratory radial burst particles
+            CelebrationParticlesView(triggered: showCelebration)
+                .frame(height: 150)
+                .allowsHitTesting(false)
+
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .stroke(TriTheme.brandGradient, lineWidth: 2)
+                        .frame(width: 90, height: 90)
+                        .scaleEffect(pulseRing ? 1.18 : 0.95)
+                        .opacity(pulseRing ? 0.15 : 0.65)
+
+                    Circle()
+                        .fill(TriTheme.brandGradient)
+                        .frame(width: 68, height: 68)
+                        .shadow(color: TriTheme.electricCyan.opacity(0.45), radius: 14)
+
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 32, weight: .black))
+                        .foregroundStyle(.white)
+                }
+                .scaleEffect(showCelebration ? 1.0 : 0.35)
+                .opacity(showCelebration ? 1.0 : 0.0)
+
+                Text("Great Ride\(store.settings.name.isEmpty ? "!" : ", \(store.settings.name)!")")
+                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .offset(y: showCelebration ? 0 : 12)
+                    .opacity(showCelebration ? 1 : 0)
+
+                Text("\(ride.title) • \(formatDuration(ride.stats.durationSeconds))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    // MARK: - Headline Metrics Grid
+
+    private var headlineMetricsGrid: some View {
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return LazyVGrid(columns: cols, spacing: 10) {
+            kpiTile(
+                title: "AVG / NP",
+                value: "\(ride.stats.averagePowerWatts) / \(ride.stats.normalizedPowerWatts)",
+                unit: "W",
+                accent: TriTheme.electricCyan
+            )
+            kpiTile(
+                title: "DISTANCE",
+                value: String(format: "%.2f", units.formatDistance(meters: ride.stats.distanceMeters)),
+                unit: units.distanceSymbol,
+                accent: TriTheme.runEmerald
+            )
+            kpiTile(
+                title: "LOAD",
+                value: String(format: "%.0f", ride.stats.trainingStressScore),
+                unit: "TSS",
+                accent: TriTheme.coralOrange
+            )
+            kpiTile(
+                title: "ELEVATION",
+                value: String(format: "+%.0f", units.formatElevation(meters: ride.stats.elevationGainMeters)),
+                unit: units.elevationSymbol,
+                accent: .orange
+            )
+            kpiTile(
+                title: "WORK",
+                value: String(format: "%.0f", ride.stats.workKilojoules),
+                unit: "kJ",
+                accent: .yellow
+            )
+            kpiTile(
+                title: "HEART RATE",
+                value: ride.stats.averageChestHeartRateBPM.map(String.init)
+                    ?? ride.stats.averageWatchHeartRateBPM.map(String.init)
+                    ?? "--",
+                unit: "avg bpm",
+                accent: TriTheme.healthPink
+            )
+        }
+        .offset(y: showCelebration ? 0 : 18)
+        .opacity(showCelebration ? 1 : 0)
+    }
+
+    private func kpiTile(title: String, value: String, unit: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(unit)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TriTheme.cardBorder, lineWidth: 1))
+    }
+
+    // MARK: - Interactive Post-Ride Graphs
+
+    private var interactiveGraphsCard: some View {
+        TriGlassCard(accent: TriTheme.electricCyan) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label("Ride Telemetry", systemImage: "chart.xyaxis.line")
+                        .font(.headline)
+                    Spacer()
+                    Text(String(format: "IF %.2f", ride.stats.intensityFactor))
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(TriTheme.electricCyan.opacity(0.2), in: Capsule())
+                        .foregroundStyle(TriTheme.electricCyan)
+                }
+
+                Picker("Graph", selection: $selectedChartTab) {
+                    ForEach(SummaryChartTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Group {
+                    switch selectedChartTab {
+                    case .powerAndHR:
+                        powerAndHRChart
+                    case .zones:
+                        powerZonesChart
+                    case .hrCompare:
+                        chestVsWatchHRChart
+                    case .elevation:
+                        elevationChart
+                    }
+                }
+                .frame(height: 195)
+                .opacity(animateCharts ? 1 : 0.15)
+            }
+        }
+    }
+
+    private var powerAndHRChart: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                legendDot(color: TriTheme.electricCyan, label: "Power (W)")
+                legendDot(color: .white.opacity(0.45), label: "Target (W)")
+                legendDot(color: TriTheme.healthPink, label: "Polar H10 (bpm)")
+            }
+            .font(.caption2)
+
+            Chart(chartSamples, id: \.elapsedSeconds) { sample in
+                AreaMark(
+                    x: .value("Min", sample.elapsedSeconds / 60.0),
+                    y: .value("Watts", animateCharts ? sample.powerWatts : 0)
+                )
+                .foregroundStyle(LinearGradient(colors: [TriTheme.electricCyan.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Min", sample.elapsedSeconds / 60.0),
+                    y: .value("Watts", animateCharts ? sample.powerWatts : 0)
+                )
+                .foregroundStyle(TriTheme.electricCyan)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+
+                if let target = sample.targetPowerWatts {
+                    LineMark(
+                        x: .value("Min", sample.elapsedSeconds / 60.0),
+                        y: .value("Target", target)
+                    )
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                }
+
+                if let hr = sample.chestHeartRateBPM ?? sample.watchHeartRateBPM {
+                    LineMark(
+                        x: .value("Min", sample.elapsedSeconds / 60.0),
+                        y: .value("HR", hr)
+                    )
+                    .foregroundStyle(TriTheme.healthPink)
+                    .lineStyle(StrokeStyle(lineWidth: 1.8))
+                }
+            }
+            .chartXAxisLabel("Minutes")
+        }
+    }
+
+    private var powerZonesChart: some View {
+        Chart(powerZoneBuckets) { bucket in
+            BarMark(
+                x: .value("Pct", animateCharts ? bucket.fraction * 100.0 : 0),
+                y: .value("Zone", bucket.zone.shortCode)
+            )
+            .foregroundStyle(zoneColor(bucket.zone))
+            .cornerRadius(6)
+            .annotation(position: .trailing) {
+                Text("\(Int((bucket.fraction * 100).rounded()))% (\(formatShort(bucket.seconds)))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .chartXScale(domain: 0...100)
+        .chartXAxis(.hidden)
+    }
+
+    private var chestVsWatchHRChart: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if hasDualHeartRate {
+                HStack(spacing: 12) {
+                    legendDot(color: .red, label: "Polar H10 (\(ride.stats.averageChestHeartRateBPM ?? 0) avg)")
+                    legendDot(color: .pink, label: "Watch (\(ride.stats.averageWatchHeartRateBPM ?? 0) avg)")
+                    Spacer()
+                    if let diff = ride.stats.meanWatchVsChestHRDifference {
+                        Text(String(format: "±%.1f bpm", diff))
+                            .font(.caption2.bold())
+                            .foregroundStyle(diff <= 3.0 ? TriTheme.runEmerald : .orange)
+                    }
+                }
+                .font(.caption2)
+
+                Chart(chartSamples, id: \.elapsedSeconds) { sample in
+                    if let chest = sample.chestHeartRateBPM {
+                        LineMark(
+                            x: .value("Min", sample.elapsedSeconds / 60.0),
+                            y: .value("Chest", chest),
+                            series: .value("Source", "Polar H10")
+                        )
+                        .foregroundStyle(.red)
+                        .lineStyle(StrokeStyle(lineWidth: 2.2))
+                    }
+                    if let watch = sample.watchHeartRateBPM {
+                        LineMark(
+                            x: .value("Min", sample.elapsedSeconds / 60.0),
+                            y: .value("Watch", watch),
+                            series: .value("Source", "Apple Watch")
+                        )
+                        .foregroundStyle(.pink)
+                        .lineStyle(StrokeStyle(lineWidth: 1.8, dash: [4, 3]))
+                    }
+                }
+                .chartXAxisLabel("Minutes")
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "applewatch.radiowaves.left.and.right")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("Wear Apple Watch + Polar H10 together to see live Chest vs. Optical Wrist accuracy graphs here.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var elevationChart: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                legendDot(color: TriTheme.coralOrange, label: "Elevation (\(units.elevationSymbol))")
+                Spacer()
+                Text(String(format: "Gain +%.0f %@", units.formatElevation(meters: ride.stats.elevationGainMeters), units.elevationSymbol))
+                    .font(.caption2.bold())
+                    .foregroundStyle(TriTheme.coralOrange)
+            }
+            .font(.caption2)
+
+            Chart(chartSamples, id: \.elapsedSeconds) { sample in
+                AreaMark(
+                    x: .value("Dist", units.formatDistance(meters: sample.distanceMeters)),
+                    y: .value("Elev", units.formatElevation(meters: sample.altitudeMeters))
+                )
+                .foregroundStyle(LinearGradient(colors: [TriTheme.coralOrange.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Dist", units.formatDistance(meters: sample.distanceMeters)),
+                    y: .value("Elev", units.formatElevation(meters: sample.altitudeMeters))
+                )
+                .foregroundStyle(TriTheme.coralOrange)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            .chartXAxisLabel(units.distanceSymbol)
+        }
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Apple Fitness Exertion Level (1–10)
+
+    private var effortScoreCard: some View {
+        TriGlassCard(accent: effortColor(ride.effortScore)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("Apple Fitness Exertion", systemImage: "flame.fill")
+                        .font(.headline)
+                        .foregroundStyle(effortColor(ride.effortScore))
+                    Spacer()
+                    Text("\(ride.effortScore)/10 • \(effortDescriptor(ride.effortScore))")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(effortColor(ride.effortScore))
+                }
+
+                // Interactive 1–10 pill bar
+                HStack(spacing: 5) {
+                    ForEach(1...10, id: \.self) { level in
+                        Button {
+                            withAnimation(.spring(response: 0.22)) {
+                                ride.effortScore = level
+                            }
+                        } label: {
+                            Text("\(level)")
+                                .font(.caption.bold().monospacedDigit())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(level <= ride.effortScore ? effortColor(level) : Color.white.opacity(0.08))
+                                )
+                                .foregroundStyle(level <= ride.effortScore ? .black : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Text("Pre-estimated from your Intensity Factor (\(String(format: "%.2f", ride.stats.intensityFactor))). Syncs directly to Apple Fitness via iOS 18 `workoutEffortScore`.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Title & Notes
+
+    private var detailsAndNotesCard: some View {
+        TriGlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("RIDE DETAILS")
+                    .font(.caption2.bold())
+                    .tracking(1.1)
+                    .foregroundStyle(.secondary)
+                TextField("Ride Title", text: $ride.title)
+                    .textFieldStyle(.roundedBorder)
+                TextField("How did your legs & pacing feel?", text: $ride.notes, axis: .vertical)
+                    .lineLimit(2...4)
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+    }
+
+    // MARK: - Sync Actions
+
+    private var syncDestinationsCard: some View {
+        TriGlassCard {
+            VStack(spacing: 10) {
+                Button {
+                    Task { await saveAndSync(syncHealth: true, syncStrava: false) }
+                } label: {
+                    HStack {
+                        Image(systemName: ride.syncedToHealthKit ? "checkmark.circle.fill" : "heart.text.square.fill")
+                        Text(ride.syncedToHealthKit ? "Synced to Apple Health & Fitness" : "Sync to Apple Health (Effort \(ride.effortScore)/10)")
+                        Spacer()
+                        if isSyncingHealth { ProgressView().tint(.white) }
+                    }
+                    .font(.subheadline.bold())
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(ride.syncedToHealthKit ? TriTheme.runEmerald.opacity(0.22) : TriTheme.healthPink, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(ride.syncedToHealthKit ? TriTheme.runEmerald : .white)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSyncingHealth || ride.syncedToHealthKit)
+
+                Button {
+                    Task { await saveAndSync(syncHealth: false, syncStrava: true) }
+                } label: {
+                    HStack {
+                        Image(systemName: ride.syncedToStrava ? "checkmark.circle.fill" : "arrow.up.forward.circle.fill")
+                        Text(ride.syncedToStrava ? "Uploaded FIT to Strava" : "Upload FIT to Strava")
+                        Spacer()
+                        if isSyncingStrava { ProgressView().tint(.white) }
+                    }
+                    .font(.subheadline.bold())
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(ride.syncedToStrava ? TriTheme.runEmerald.opacity(0.22) : TriTheme.coralOrange, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(ride.syncedToStrava ? TriTheme.runEmerald : .white)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSyncingStrava || ride.syncedToStrava)
+
+                if let statusBanner {
+                    Text(statusBanner)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    // MARK: - Persistence & Sync
 
     private func saveAndSync(syncHealth: Bool, syncStrava: Bool) async {
         if syncHealth {
@@ -171,6 +587,17 @@ public struct RideSummarySheet: View {
         try? modelContext.save()
     }
 
+    private func zoneColor(_ zone: PowerZone) -> Color {
+        switch zone {
+        case .recovery: return .gray
+        case .endurance: return .blue
+        case .tempo: return .green
+        case .threshold: return .yellow
+        case .vo2Max: return .orange
+        case .anaerobic: return .pink
+        }
+    }
+
     private func effortDescriptor(_ score: Int) -> String {
         switch score {
         case 1...3: return "Easy"
@@ -182,15 +609,59 @@ public struct RideSummarySheet: View {
 
     private func effortColor(_ score: Int) -> Color {
         switch score {
-        case 1...3: return .green
-        case 4...6: return .blue
-        case 7...8: return .orange
-        default: return .red
+        case 1...3: return TriTheme.runEmerald
+        case 4...6: return TriTheme.electricCyan
+        case 7...8: return TriTheme.coralOrange
+        default: return TriTheme.healthPink
         }
     }
 
     private func formatDuration(_ sec: TimeInterval) -> String {
         let s = Int(sec)
         return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
+    private func formatShort(_ sec: Int) -> String {
+        let m = sec / 60
+        let s = sec % 60
+        return m > 0 ? "\(m)m\(s)s" : "\(s)s"
+    }
+}
+
+/// Lightweight radial celebration burst animation when completing a ride.
+private struct CelebrationParticlesView: View {
+    let triggered: Bool
+
+    private let colors: [Color] = [
+        TriTheme.electricCyan,
+        TriTheme.coralOrange,
+        TriTheme.runEmerald,
+        TriTheme.swimBlue,
+        .yellow,
+        TriTheme.healthPink
+    ]
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<18, id: \.self) { idx in
+                let angle = Double(idx) / 18.0 * 2.0 * .pi
+                let radius: CGFloat = triggered ? CGFloat(68 + (idx % 3) * 24) : 4
+                let size: CGFloat = CGFloat(5 + (idx % 3) * 3)
+
+                Circle()
+                    .fill(colors[idx % colors.count])
+                    .frame(width: size, height: size)
+                    .offset(
+                        x: cos(angle) * radius,
+                        y: sin(angle) * radius * 0.65
+                    )
+                    .opacity(triggered ? 0.0 : 0.95)
+                    .scaleEffect(triggered ? 0.4 : 1.1)
+                    .animation(
+                        .easeOut(duration: 1.15).delay(Double(idx % 4) * 0.04),
+                        value: triggered
+                    )
+            }
+        }
     }
 }
