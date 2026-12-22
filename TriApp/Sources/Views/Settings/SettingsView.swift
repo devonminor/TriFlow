@@ -94,7 +94,7 @@ public struct SettingsView: View {
             Section("Units & Language") {
                 Picker("Measurement Units", selection: $store.settings.unitSystem) {
                     ForEach(UnitSystem.allCases) { unit in
-                        Text(unit.displayName).tag(unit)
+                        Text(unit.shortName).tag(unit)
                     }
                 }
                 Picker("Language", selection: $store.settings.language) {

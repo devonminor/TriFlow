@@ -47,6 +47,7 @@ public struct MainNavigationView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .preferredColorScheme(.dark)
         .sheet(item: $store.pendingSummaryRide) { ride in
             RideSummarySheet(ride: ride)
                 .environmentObject(store)

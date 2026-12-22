@@ -201,6 +201,7 @@ public struct OnboardingFlowView: View {
                         badge: nil
                     )
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             // Language Card
@@ -258,8 +259,9 @@ public struct OnboardingFlowView: View {
                         .background(TriTheme.electricCyan.opacity(0.2), in: Capsule())
                         .foregroundStyle(TriTheme.electricCyan)
                 }
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)

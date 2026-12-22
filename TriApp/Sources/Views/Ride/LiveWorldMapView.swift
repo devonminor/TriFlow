@@ -101,6 +101,7 @@ public struct LiveWorldMapView: View {
                     }
                 }
                 .mapStyle(resolvedMapStyle)
+                .mapControls {}
                 .onChange(of: timeline.date) { _, now in
                     let d = interpolatedDistance(at: now)
                     let p = route.point(atDistance: d)

@@ -169,8 +169,8 @@ public struct UpcomingSlopePill: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(gradeColor.opacity(0.35), lineWidth: 1))
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(gradeColor.opacity(0.50), lineWidth: 1.2))
     }
 }
 
@@ -318,13 +318,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         view.isPlaying = true
         view.preferredFramesPerSecond = 60
 
-        // Chase camera looking slightly over rider toward upcoming hills
+        // Chase camera framed so the cyclist sits cleanly ABOVE the bottom telemetry HUD
+        // while keeping a sweeping view of upcoming climbs and mountains ahead
         cameraNode.camera = SCNCamera()
         cameraNode.camera?.zNear = 0.2
-        cameraNode.camera?.zFar = 520
-        cameraNode.camera?.fieldOfView = 62
-        cameraNode.position = SCNVector3(0, 3.0, 6.2)
-        cameraNode.eulerAngles = SCNVector3(-0.14, 0, 0)
+        cameraNode.camera?.zFar = 580
+        cameraNode.camera?.fieldOfView = 58
+        cameraNode.position = SCNVector3(0, 3.05, 3.8)
+        cameraNode.eulerAngles = SCNVector3(-0.32, 0, 0)
         scene.rootNode.addChildNode(cameraNode)
 
         // Warm directional sunlight + crisp hemisphere fill
@@ -361,9 +362,9 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         scene.rootNode.addChildNode(gate)
         gateNode = gate
 
-        // Build articulated 3D bike + pedaling cyclist
+        // Build articulated 3D bike + pedaling cyclist positioned cleanly in the visible upper viewport
         buildArticulatedCyclist()
-        bikeRoot.position = SCNVector3(0, 0.06, 0.5)
+        bikeRoot.position = SCNVector3(0, 0.08, -2.2)
         scene.rootNode.addChildNode(bikeRoot)
 
         applyTheme(theme)
@@ -464,8 +465,8 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let baseElev = riderPoint.elevationMeters
         let baseHeading = riderPoint.headingDegrees
 
-        // Vertical exaggeration (1.85x) makes 3%–9% climbs & rollers unmistakably visible ahead!
-        let elevExaggeration = 1.85
+        // Vertical exaggeration (3.0x) makes 3%–10% climbs visually ramp steeply uphill toward the sky!
+        let elevExaggeration = 3.0
         let subOffset = baseDistance.truncatingRemainder(dividingBy: roadSegmentLength)
         let baseSegmentIndex = Int(floor(baseDistance / roadSegmentLength))
 
@@ -509,19 +510,19 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             let worldIdx = baseSegmentIndex + i
             seg.dash.isHidden = (worldIdx % 2 != 0)
 
-            // Show glowing painted road climb chevrons when grade >= +2.2%!
+            // Show bold glowing forward-pointing climb chevrons when grade >= +2.2%!
             let segGrade = pt.gradePercent
-            let showChevron = (segGrade >= 2.2) && (worldIdx % 3 == 0)
+            let showChevron = (segGrade >= 2.2) && (worldIdx % 2 == 0)
             seg.chevronLeft.isHidden = !showChevron
             seg.chevronRight.isHidden = !showChevron
             if showChevron {
                 let cColor: PlatformColor
                 if segGrade >= 6.0 {
-                    cColor = PlatformColor(red: 1.0, green: 0.25, blue: 0.35, alpha: 0.95)
+                    cColor = PlatformColor(red: 1.0, green: 0.25, blue: 0.35, alpha: 0.96)
                 } else if segGrade >= 3.8 {
-                    cColor = PlatformColor(red: 1.0, green: 0.56, blue: 0.14, alpha: 0.95)
+                    cColor = PlatformColor(red: 1.0, green: 0.56, blue: 0.14, alpha: 0.96)
                 } else {
-                    cColor = PlatformColor(red: 1.0, green: 0.85, blue: 0.22, alpha: 0.92)
+                    cColor = PlatformColor(red: 1.0, green: 0.85, blue: 0.22, alpha: 0.94)
                 }
                 seg.chevronLeft.geometry?.firstMaterial?.diffuse.contents = cColor
                 seg.chevronLeft.geometry?.firstMaterial?.emission.contents = cColor
@@ -542,11 +543,15 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
         _ = (prevX, prevY, prevZ)
 
-        // Update chase camera smoothly to emphasize climbs (looks up the hill!) and descents (looks over crest!)
-        let riderPitch = atan(max(-0.14, min(0.24, smoothedGrade / 100.0 * elevExaggeration)))
-        let camHeight = 2.85 - riderPitch * 2.4
-        let camPitch = -0.14 + riderPitch * 0.95
-        cameraNode.position = SCNVector3(0, SCNFloat(camHeight), 6.2)
+        // Anchor bike height cleanly to road spine at bike z = -2.2 so wheels never float or clip
+        let bikeY = spinePoints.count > 1 ? spinePoints[1].y : 0.0
+        bikeRoot.position.y = SCNFloat(bikeY + 0.08)
+
+        // Keep cyclist cleanly ABOVE bottom HUD while letting uphill slopes soar visibly upward into the sky
+        let riderPitch = atan(max(-0.18, min(0.32, smoothedGrade / 100.0 * elevExaggeration)))
+        let camHeight = bikeY + 3.05 - riderPitch * 1.1
+        let camPitch = -0.32 + riderPitch * 0.42
+        cameraNode.position = SCNVector3(0, SCNFloat(camHeight), 3.8)
         cameraNode.eulerAngles = SCNVector3(SCNFloat(camPitch), 0, 0)
 
         // Position roadside trees/buttes strictly onto the contoured road spine height!
@@ -564,10 +569,10 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             )
         }
 
-        // Update distant mountain ridge height subtly with rider altitude
+        // Keep majestic distant mountain peaks visibly towering behind the climbing road!
         for (idx, m) in mountainNodes.enumerated() {
-            let baseY = -12.0 + Double(idx % 3) * 4.0 - (baseElev * 0.08).truncatingRemainder(dividingBy: 8.0)
-            m.position.y = SCNFloat(baseY + (riderPitch * 18.0))
+            let baseY = 22.0 + Double(idx % 3) * 8.0 + (riderPitch * 32.0)
+            m.position.y = SCNFloat(baseY)
         }
 
         // Update glowing interval gate arch positioned directly on the contoured road!
@@ -606,15 +611,13 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         rightCalfPivot.eulerAngles.x = SCNFloat(0.55 - cos(rightPhase) * 0.42)
 
         // Pitch bike visibly nose-up on climbs, nose-down on descents
-        let bikePitch = atan(max(-0.14, min(0.24, grade / 100.0 * 1.85)))
+        let bikePitch = atan(max(-0.18, min(0.32, grade / 100.0 * 3.0)))
         // Subtle climbing sway when pushing uphill (>= 3.5% grade)
         let climbIntensity = max(0.0, min(1.0, (grade - 2.5) / 5.0))
-        let swayRoll = sin(crankAngle) * 0.08 * climbIntensity
-        let bobY = abs(sin(crankAngle)) * 0.06 * climbIntensity
+        let swayRoll = sin(crankAngle) * 0.09 * climbIntensity
 
         bikeRoot.eulerAngles = SCNVector3(SCNFloat(bikePitch), 0, SCNFloat(swayRoll))
-        bikeRoot.position.y = SCNFloat(0.06 + bobY)
-        riderUpperBody.eulerAngles.x = SCNFloat(-0.48 - climbIntensity * 0.12)
+        riderUpperBody.eulerAngles.x = SCNFloat(-0.48 - climbIntensity * 0.14)
 
         // Update rear power-zone tail light
         let zoneColor = colorFromHex(zoneHex)
@@ -664,19 +667,19 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             dash.position = SCNVector3(0, 0.012, -SCNFloat(roadSegmentLength / 2.0))
             root.addChildNode(dash)
 
-            // Painted road climb chevron (two angled bars forming an uphill arrow)
+            // Painted road climb chevron (two angled bars forming a bold forward-pointing ^ uphill arrow)
             let chevMat = SCNMaterial()
-            let chevGeo = SCNBox(width: 0.24, height: 0.03, length: 1.85, chamferRadius: 0.02)
+            let chevGeo = SCNBox(width: 0.36, height: 0.035, length: 2.15, chamferRadius: 0.02)
             chevGeo.materials = [chevMat]
             let chevL = SCNNode(geometry: chevGeo)
-            chevL.position = SCNVector3(-0.62, 0.02, -SCNFloat(roadSegmentLength / 2.0))
-            chevL.eulerAngles = SCNVector3(0, 0.62, 0)
+            chevL.position = SCNVector3(-0.74, 0.025, -SCNFloat(roadSegmentLength / 2.0))
+            chevL.eulerAngles = SCNVector3(0, -0.72, 0)
             chevL.isHidden = true
             root.addChildNode(chevL)
 
             let chevR = SCNNode(geometry: chevGeo)
-            chevR.position = SCNVector3(0.62, 0.02, -SCNFloat(roadSegmentLength / 2.0))
-            chevR.eulerAngles = SCNVector3(0, -0.62, 0)
+            chevR.position = SCNVector3(0.74, 0.025, -SCNFloat(roadSegmentLength / 2.0))
+            chevR.eulerAngles = SCNVector3(0, 0.72, 0)
             chevR.isHidden = true
             root.addChildNode(chevR)
 

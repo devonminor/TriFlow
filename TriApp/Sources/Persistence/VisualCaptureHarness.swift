@@ -132,8 +132,9 @@ enum VisualCaptureHarness {
             store.selectedTab = .ride
             let alpine = RouteCourse.builtInCourses.first { $0.name.contains("Col du TriFlow") }
                 ?? RouteCourse.builtInCourses.first!
+            store.rideEngine.manualERGTargetWatts = 215
             store.rideEngine.startRide(
-                workout: StructuredWorkout.builtInLibrary.first,
+                workout: nil,
                 route: alpine,
                 mode: .erg,
                 world: .virtual3D
@@ -142,15 +143,14 @@ enum VisualCaptureHarness {
             let climbDist = findSteepClimbDistance(in: alpine)
             let pt = alpine.point(atDistance: climbDist)
             store.rideEngine.telemetry.distanceMeters = climbDist
-            store.rideEngine.telemetry.currentGradePercent = max(5.5, pt.gradePercent)
+            store.rideEngine.telemetry.currentGradePercent = max(6.5, pt.gradePercent)
             store.rideEngine.telemetry.currentAltitudeMeters = pt.elevationMeters
-            store.rideEngine.telemetry.instantPowerWatts = 196
-            store.rideEngine.telemetry.threeSecondPowerWatts = 195
-            store.rideEngine.telemetry.cadenceRPM = 84
-            store.rideEngine.telemetry.speedMetersPerSecond = 6.4
-            store.rideEngine.telemetry.chestHeartRateBPM = 158
-            store.rideEngine.telemetry.watchHeartRateBPM = 156
-            store.rideEngine.recentSamples = makeSampleSeries(count: 45, startDate: now.addingTimeInterval(-45), ftp: 196)
+            store.rideEngine.telemetry.instantPowerWatts = 215
+            store.rideEngine.telemetry.threeSecondPowerWatts = 214
+            store.rideEngine.telemetry.cadenceRPM = 86
+            store.rideEngine.telemetry.speedMetersPerSecond = 6.2
+            store.rideEngine.telemetry.chestHeartRateBPM = 161
+            store.rideEngine.telemetry.watchHeartRateBPM = 159
 
         case "ride_live_park":
             store.selectedTab = .ride
@@ -163,13 +163,12 @@ enum VisualCaptureHarness {
                 world: .liveMap3D
             )
             store.rideEngine.telemetry.distanceMeters = 450
-            store.rideEngine.telemetry.instantPowerWatts = 188
-            store.rideEngine.telemetry.threeSecondPowerWatts = 187
+            store.rideEngine.telemetry.instantPowerWatts = 192
+            store.rideEngine.telemetry.threeSecondPowerWatts = 191
             store.rideEngine.telemetry.cadenceRPM = 88
             store.rideEngine.telemetry.speedMetersPerSecond = 8.9
             store.rideEngine.telemetry.chestHeartRateBPM = 151
             store.rideEngine.telemetry.watchHeartRateBPM = 149
-            store.rideEngine.recentSamples = makeSampleSeries(count: 45, startDate: now.addingTimeInterval(-45), ftp: 196)
 
         case "ride_summary":
             store.selectedTab = .dashboard

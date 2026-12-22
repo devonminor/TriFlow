@@ -76,6 +76,7 @@ public struct RideCockpitView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showSensorSheet) {
             NavigationStack {
                 SensorPairingView(sensors: sensors)
@@ -236,7 +237,7 @@ public struct RideCockpitView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -590,7 +591,8 @@ public struct RideCockpitView: View {
         }
         .padding(16)
         .frame(maxWidth: 500)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
     }
 
     private var readyActionButtons: some View {
@@ -679,7 +681,8 @@ public struct RideCockpitView: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
                 // Dual Heart Rate Comparison Card (Polar H10 Chest vs Apple Watch Wrist)
                 VStack(alignment: .leading, spacing: 2) {
@@ -724,7 +727,8 @@ public struct RideCockpitView: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
             }
 
             // Secondary Telemetry Row
@@ -772,7 +776,8 @@ public struct RideCockpitView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .padding(.horizontal, 2)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 0.8))
     }
 
     // MARK: - Smooth Dual-Series Live Telemetry Chart (Fixes Sawtooth Bug!)
@@ -808,7 +813,8 @@ public struct RideCockpitView: View {
         .frame(height: 46)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 0.8))
     }
 
     private var expandedChartPanel: some View {
@@ -852,7 +858,8 @@ public struct RideCockpitView: View {
             .frame(height: 185)
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     // MARK: - Clean Non-Wrapping Ride Action Controls
@@ -926,7 +933,8 @@ public struct RideCockpitView: View {
             }
         }
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     private func compactActionPill(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
