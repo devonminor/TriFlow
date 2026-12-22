@@ -32,10 +32,10 @@ public struct RideSummarySheet: View {
     }
 
     private enum SummaryChartTab: String, CaseIterable, Identifiable {
-        case powerAndHR = "Power & HR"
+        case powerAndHR = "Power"
         case zones = "Zones"
-        case hrCompare = "Chest vs Watch"
-        case elevation = "Elevation"
+        case hrCompare = "HR Diff"
+        case elevation = "Elev"
 
         var id: String { rawValue }
     }
@@ -78,24 +78,23 @@ public struct RideSummarySheet: View {
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                TriTheme.heroBackground
-
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 18) {
-                        celebrationHeroBanner
-                        headlineMetricsGrid
-                        if !ride.samples.isEmpty {
-                            interactiveGraphsCard
-                        }
-                        effortScoreCard
-                        detailsAndNotesCard
-                        syncDestinationsCard
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 20) {
+                    celebrationHeroBanner
+                    headlineMetricsGrid
+                    if !ride.samples.isEmpty {
+                        interactiveGraphsCard
                     }
-                    .padding()
+                    effortScoreCard
+                    detailsAndNotesCard
+                    syncDestinationsCard
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
             }
+            .background(TriTheme.heroBackground)
+            .scrollDismissesKeyboard(.interactively)
             .preferredColorScheme(.dark)
             .navigationTitle("Ride Complete")
             #if os(iOS)
@@ -140,51 +139,53 @@ public struct RideSummarySheet: View {
 
     private var celebrationHeroBanner: some View {
         ZStack {
-            // Subtle celebratory radial burst particles
             CelebrationParticlesView(triggered: showCelebration)
-                .frame(height: 150)
+                .frame(height: 140)
                 .allowsHitTesting(false)
 
             VStack(spacing: 10) {
                 ZStack {
                     Circle()
                         .stroke(TriTheme.brandGradient, lineWidth: 2)
-                        .frame(width: 90, height: 90)
+                        .frame(width: 84, height: 84)
                         .scaleEffect(pulseRing ? 1.18 : 0.95)
                         .opacity(pulseRing ? 0.15 : 0.65)
 
                     Circle()
                         .fill(TriTheme.brandGradient)
-                        .frame(width: 68, height: 68)
+                        .frame(width: 64, height: 64)
                         .shadow(color: TriTheme.electricCyan.opacity(0.45), radius: 14)
 
                     Image(systemName: "checkmark")
-                        .font(.system(size: 32, weight: .black))
+                        .font(.system(size: 30, weight: .black))
                         .foregroundStyle(.white)
                 }
                 .scaleEffect(showCelebration ? 1.0 : 0.35)
                 .opacity(showCelebration ? 1.0 : 0.0)
 
                 Text("Great Ride\(store.settings.name.isEmpty ? "!" : ", \(store.settings.name)!")")
-                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .font(.system(size: 25, weight: .heavy, design: .rounded))
+                    .multilineTextAlignment(.center)
                     .offset(y: showCelebration ? 0 : 12)
                     .opacity(showCelebration ? 1 : 0)
 
                 Text("\(ride.title) • \(formatDuration(ride.stats.durationSeconds))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
         }
     }
 
-    // MARK: - Headline Metrics Grid
+    // MARK: - Spacious 2-Column Headline Metrics Grid (Zero Clipping!)
 
     private var headlineMetricsGrid: some View {
-        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        return LazyVGrid(columns: cols, spacing: 10) {
+        let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return LazyVGrid(columns: cols, spacing: 12) {
             kpiTile(
-                title: "AVG / NP",
+                title: "AVG / NP POWER",
                 value: "\(ride.stats.averagePowerWatts) / \(ride.stats.normalizedPowerWatts)",
                 unit: "W",
                 accent: TriTheme.electricCyan
@@ -196,24 +197,6 @@ public struct RideSummarySheet: View {
                 accent: TriTheme.runEmerald
             )
             kpiTile(
-                title: "LOAD",
-                value: String(format: "%.0f", ride.stats.trainingStressScore),
-                unit: "TSS",
-                accent: TriTheme.coralOrange
-            )
-            kpiTile(
-                title: "ELEVATION",
-                value: String(format: "+%.0f", units.formatElevation(meters: ride.stats.elevationGainMeters)),
-                unit: units.elevationSymbol,
-                accent: .orange
-            )
-            kpiTile(
-                title: "WORK",
-                value: String(format: "%.0f", ride.stats.workKilojoules),
-                unit: "kJ",
-                accent: .yellow
-            )
-            kpiTile(
                 title: "HEART RATE",
                 value: ride.stats.averageChestHeartRateBPM.map(String.init)
                     ?? ride.stats.averageWatchHeartRateBPM.map(String.init)
@@ -221,31 +204,53 @@ public struct RideSummarySheet: View {
                 unit: "avg bpm",
                 accent: TriTheme.healthPink
             )
+            kpiTile(
+                title: "TRAINING LOAD",
+                value: String(format: "%.0f", ride.stats.trainingStressScore),
+                unit: "TSS",
+                accent: TriTheme.coralOrange
+            )
+            kpiTile(
+                title: "ELEVATION GAIN",
+                value: String(format: "+%.0f", units.formatElevation(meters: ride.stats.elevationGainMeters)),
+                unit: units.elevationSymbol,
+                accent: .orange
+            )
+            kpiTile(
+                title: "TOTAL WORK",
+                value: String(format: "%.0f", ride.stats.workKilojoules),
+                unit: "kJ",
+                accent: .yellow
+            )
         }
         .offset(y: showCelebration ? 0 : 18)
         .opacity(showCelebration ? 1 : 0)
     }
 
     private func kpiTile(title: String, value: String, unit: String, accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 18, weight: .heavy, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(accent)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(unit)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(unit)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TriTheme.cardBorder, lineWidth: 1))
+        .padding(14)
+        .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(TriTheme.cardBorder, lineWidth: 1))
     }
 
     // MARK: - Interactive Post-Ride Graphs
@@ -291,11 +296,11 @@ public struct RideSummarySheet: View {
     }
 
     private var powerAndHRChart: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 14) {
-                legendDot(color: TriTheme.electricCyan, label: "Power (W)")
-                legendDot(color: .white.opacity(0.45), label: "Target (W)")
-                legendDot(color: TriTheme.healthPink, label: "Polar H10 (bpm)")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                legendDot(color: TriTheme.electricCyan, label: "Power")
+                legendDot(color: .white.opacity(0.45), label: "Target")
+                legendDot(color: TriTheme.healthPink, label: "HR")
             }
             .font(.caption2)
 
@@ -304,11 +309,12 @@ public struct RideSummarySheet: View {
                     x: .value("Min", sample.elapsedSeconds / 60.0),
                     y: .value("Watts", animateCharts ? sample.powerWatts : 0)
                 )
-                .foregroundStyle(LinearGradient(colors: [TriTheme.electricCyan.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom))
+                .foregroundStyle(LinearGradient(colors: [TriTheme.electricCyan.opacity(0.40), .clear], startPoint: .top, endPoint: .bottom))
 
                 LineMark(
                     x: .value("Min", sample.elapsedSeconds / 60.0),
-                    y: .value("Watts", animateCharts ? sample.powerWatts : 0)
+                    y: .value("Watts", animateCharts ? sample.powerWatts : 0),
+                    series: .value("Metric", "Power")
                 )
                 .foregroundStyle(TriTheme.electricCyan)
                 .lineStyle(StrokeStyle(lineWidth: 2))
@@ -316,7 +322,8 @@ public struct RideSummarySheet: View {
                 if let target = sample.targetPowerWatts {
                     LineMark(
                         x: .value("Min", sample.elapsedSeconds / 60.0),
-                        y: .value("Target", target)
+                        y: .value("Target", target),
+                        series: .value("Metric", "Target")
                     )
                     .foregroundStyle(.white.opacity(0.45))
                     .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
@@ -325,7 +332,8 @@ public struct RideSummarySheet: View {
                 if let hr = sample.chestHeartRateBPM ?? sample.watchHeartRateBPM {
                     LineMark(
                         x: .value("Min", sample.elapsedSeconds / 60.0),
-                        y: .value("HR", hr)
+                        y: .value("HR", hr),
+                        series: .value("Metric", "HR")
                     )
                     .foregroundStyle(TriTheme.healthPink)
                     .lineStyle(StrokeStyle(lineWidth: 1.8))
@@ -356,9 +364,9 @@ public struct RideSummarySheet: View {
     private var chestVsWatchHRChart: some View {
         VStack(alignment: .leading, spacing: 6) {
             if hasDualHeartRate {
-                HStack(spacing: 12) {
-                    legendDot(color: .red, label: "Polar H10 (\(ride.stats.averageChestHeartRateBPM ?? 0) avg)")
-                    legendDot(color: .pink, label: "Watch (\(ride.stats.averageWatchHeartRateBPM ?? 0) avg)")
+                HStack(spacing: 10) {
+                    legendDot(color: .red, label: "H10 (\(ride.stats.averageChestHeartRateBPM ?? 0))")
+                    legendDot(color: .pink, label: "Watch (\(ride.stats.averageWatchHeartRateBPM ?? 0))")
                     Spacer()
                     if let diff = ride.stats.meanWatchVsChestHRDifference {
                         Text(String(format: "±%.1f bpm", diff))
@@ -394,7 +402,7 @@ public struct RideSummarySheet: View {
                     Image(systemName: "applewatch.radiowaves.left.and.right")
                         .font(.title2)
                         .foregroundStyle(.secondary)
-                    Text("Wear Apple Watch + Polar H10 together to see live Chest vs. Optical Wrist accuracy graphs here.")
+                    Text("Wear Apple Watch + Polar H10 together to compare Chest vs. Wrist accuracy here.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -440,13 +448,14 @@ public struct RideSummarySheet: View {
         }
     }
 
-    // MARK: - Apple Fitness Exertion Level (1–10)
+    // MARK: - Apple Fitness Exertion Level (1–10) in Clean 2x5 Grid
 
     private var effortScoreCard: some View {
-        TriGlassCard(accent: effortColor(ride.effortScore)) {
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+        return TriGlassCard(accent: effortColor(ride.effortScore)) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("Apple Fitness Exertion", systemImage: "flame.fill")
+                    Label("Exertion Level", systemImage: "flame.fill")
                         .font(.headline)
                         .foregroundStyle(effortColor(ride.effortScore))
                     Spacer()
@@ -455,8 +464,7 @@ public struct RideSummarySheet: View {
                         .foregroundStyle(effortColor(ride.effortScore))
                 }
 
-                // Interactive 1–10 pill bar
-                HStack(spacing: 5) {
+                LazyVGrid(columns: cols, spacing: 8) {
                     ForEach(1...10, id: \.self) { level in
                         Button {
                             withAnimation(.spring(response: 0.22)) {
@@ -464,11 +472,11 @@ public struct RideSummarySheet: View {
                             }
                         } label: {
                             Text("\(level)")
-                                .font(.caption.bold().monospacedDigit())
+                                .font(.subheadline.bold().monospacedDigit())
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 10)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 8)
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .fill(level <= ride.effortScore ? effortColor(level) : Color.white.opacity(0.08))
                                 )
                                 .foregroundStyle(level <= ride.effortScore ? .black : .secondary)
@@ -477,8 +485,8 @@ public struct RideSummarySheet: View {
                     }
                 }
 
-                Text("Pre-estimated from your Intensity Factor (\(String(format: "%.2f", ride.stats.intensityFactor))). Syncs directly to Apple Fitness via iOS 18 `workoutEffortScore`.")
-                    .font(.caption2)
+                Text("Estimated from IF \(String(format: "%.2f", ride.stats.intensityFactor)). Syncs directly to Apple Fitness.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }

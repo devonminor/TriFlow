@@ -86,6 +86,14 @@ public enum WorldDisplayMode: String, Codable, CaseIterable, Identifiable, Senda
         case .dataOnly: return "Data HUD"
         }
     }
+
+    public var shortLabel: String {
+        switch self {
+        case .virtual3D: return "Virtual"
+        case .liveMap3D: return "Live Map"
+        case .dataOnly: return "Data"
+        }
+    }
 }
 
 /// Real-time 1 Hz cycling + dual heart-rate telemetry snapshot (also sent to Apple Watch).

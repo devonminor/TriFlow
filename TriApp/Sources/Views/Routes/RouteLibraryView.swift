@@ -78,11 +78,15 @@ public struct RouteLibraryView: View {
                 }
                 Spacer()
                 Menu("Ride") {
-                    Button("Ride in Virtual World (3D)") {
-                        launch(route: route, world: .virtual3D)
+                    Button("Preview in Live World (3D Map)") {
+                        store.rideEngine.prepareRide(workout: store.rideEngine.activeWorkout, route: route, world: .liveMap3D)
+                        store.selectedTab = .ride
                     }
-                    Button("Ride in Live World (3D Map)") {
+                    Button("Start Now in Live World (3D Map)") {
                         launch(route: route, world: .liveMap3D)
+                    }
+                    Button("Start Now in Virtual World (3D)") {
+                        launch(route: route, world: .virtual3D)
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -107,13 +111,18 @@ public struct RouteLibraryView: View {
                 .frame(height: 44)
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Label(String(format: "%.1f %@", units.formatDistance(meters: route.totalDistanceMeters), units.distanceSymbol), systemImage: "point.topleft.down.curvedto.point.bottomright.up")
                 Label(String(format: "+%.0f %@", units.formatElevation(meters: route.totalElevationGainMeters), units.elevationSymbol), systemImage: "mountain.2")
                 Label(String(format: "Max %.1f%%", route.maxGradePercent), systemImage: "arrow.up.right")
+                if !route.cues.isEmpty {
+                    Label("\(route.cues.count) cues", systemImage: "signpost.right.fill")
+                        .foregroundStyle(.cyan)
+                }
             }
             .font(.caption2)
             .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
         .padding(.vertical, 6)
     }

@@ -3,10 +3,11 @@ import MapKit
 import TriCore
 
 /// Visual camera style for real-world Live World cycling courses.
+/// All modes use forward look-ahead camera offsets aligned to `riderHeading` so you always clearly see the road ahead.
 public enum LiveWorldCameraStyle: String, CaseIterable, Identifiable, Sendable {
     case detailed3D = "3D Park"
     case satellite3D = "Satellite"
-    case streetPOV = "Street POV"
+    case riderPOV = "Rider POV"
 
     public var id: String { rawValue }
 
@@ -14,14 +15,16 @@ public enum LiveWorldCameraStyle: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .detailed3D: return "tree.fill"
         case .satellite3D: return "globe.americas.fill"
-        case .streetPOV: return "binoculars.fill"
+        case .riderPOV: return "location.north.line.fill"
         }
     }
 }
 
-/// Native Apple MapKit 3D Road Chase & Street-Level Look Around ("Live World") stage.
-/// Renders NYC Detailed City Experience (3D trees, paved drives, landmarks), photorealistic 3D satellite flyover,
-/// or Apple Look Around street-level photography with an animated cyclist avatar riding strictly along the road.
+/// Native Apple MapKit 3D Live World stage with forward look-ahead camera framing.
+/// Offsets the camera target ahead of the rider along `riderHeading` so:
+/// 1. The rider avatar stays clearly visible in the upper-center viewport (never hidden behind bottom HUD cards),
+/// 2. 300–500+ meters of upcoming road curves & 3D trees/buildings remain clearly visible in front of you, and
+/// 3. GPX landmark/text cue pins appear right on the road ahead.
 public struct LiveWorldMapView: View {
     public let route: RouteCourse
     public let riderLatitude: Double
@@ -33,10 +36,6 @@ public struct LiveWorldMapView: View {
     public let gradePercent: Double
 
     @State private var cameraPosition: MapCameraPosition = .automatic
-    @State private var lookAroundScene: MKLookAroundScene?
-    @State private var lastLookAroundCoordinate: CLLocationCoordinate2D?
-    @State private var lookAroundUnavailableHere: Bool = false
-    @State private var lookAroundTask: Task<Void, Never>?
     @State private var pedalPulse: Bool = false
 
     public init(
@@ -69,7 +68,7 @@ public struct LiveWorldMapView: View {
 
     private var resolvedMapStyle: MapStyle {
         switch cameraStyle {
-        case .detailed3D, .streetPOV:
+        case .detailed3D, .riderPOV:
             return .standard(elevation: .realistic, emphasis: .automatic, pointsOfInterest: .excludingAll)
         case .satellite3D:
             return .hybrid(elevation: .realistic, pointsOfInterest: .excludingAll)
@@ -77,112 +76,73 @@ public struct LiveWorldMapView: View {
     }
 
     public var body: some View {
-        ZStack {
-            // Base 3D MapKit Chase Camera (also serves as seamless fallback when Street POV passes car-free interior segments)
-            Map(position: $cameraPosition, interactionModes: .all) {
-                if routeCoordinates.count >= 2 {
-                    MapPolyline(coordinates: routeCoordinates)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color(red: 0.05, green: 0.85, blue: 0.72), Color(red: 0.16, green: 0.52, blue: 1.0)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
-                        )
-                }
-
-                Annotation("", coordinate: riderCoordinate) {
-                    cyclistMapAvatar
-                }
-            }
-            .mapStyle(resolvedMapStyle)
-
-            // Street-Level Look Around Layer (real-world street photography + rear cyclist avatar HUD)
-            if cameraStyle == .streetPOV, lookAroundScene != nil {
-                LookAroundPreview(
-                    scene: $lookAroundScene,
-                    allowsNavigation: false,
-                    showsRoadLabels: true,
-                    pointsOfInterest: .excludingAll
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .transition(.opacity)
-
-                // Overlaid cyclist avatar anchored above the bottom telemetry HUD
-                VStack {
-                    Spacer()
-                    streetPOVAvatarHUD
-                        .padding(.bottom, isRiding ? 235 : 220)
-                }
-                .allowsHitTesting(false)
+        Map(position: $cameraPosition, interactionModes: .all) {
+            // Glowing paved road course polyline
+            if routeCoordinates.count >= 2 {
+                MapPolyline(coordinates: routeCoordinates)
+                    .stroke(
+                        Color(red: 0.06, green: 0.85, blue: 0.96).opacity(0.92),
+                        style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
+                    )
             }
 
-            // Subtle informational pill if Street POV hits a car-free interior park road without Look Around capture
-            if cameraStyle == .streetPOV && lookAroundScene == nil && lookAroundUnavailableHere {
-                VStack {
-                    Spacer().frame(height: 108)
-                    HStack(spacing: 6) {
-                        Image(systemName: "tree.fill")
-                            .foregroundStyle(.mint)
-                        Text("Car-free park segment — 3D Park chase active")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    Spacer()
+            // Subtle cue / landmark markers along the course (from GPX <wpt> or park landmarks)
+            ForEach(route.cues) { cue in
+                let pt = route.point(atDistance: cue.distanceMeters)
+                Annotation(
+                    "",
+                    coordinate: CLLocationCoordinate2D(latitude: pt.latitude, longitude: pt.longitude)
+                ) {
+                    Circle()
+                        .fill(Color.cyan.opacity(0.85))
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
                 }
-                .allowsHitTesting(false)
+            }
+
+            // Directional Cyclist Avatar with forward sight cone
+            Annotation("", coordinate: riderCoordinate) {
+                cyclistMapAvatar
             }
         }
+        .mapStyle(resolvedMapStyle)
         .onAppear {
             updateCamera(animated: false)
-            if cameraStyle == .streetPOV {
-                refreshLookAroundIfNeeded(force: true)
-            }
-            startPedalPulseIfNeeded()
-        }
-        .onDisappear {
-            lookAroundTask?.cancel()
+            pedalPulse = isRiding
         }
         .onChange(of: riderLatitude) { _, _ in
             updateCamera(animated: true)
-            if cameraStyle == .streetPOV {
-                refreshLookAroundIfNeeded(force: false)
-            }
         }
         .onChange(of: riderLongitude) { _, _ in
             updateCamera(animated: true)
-            if cameraStyle == .streetPOV {
-                refreshLookAroundIfNeeded(force: false)
-            }
         }
-        .onChange(of: cameraStyle) { _, newStyle in
+        .onChange(of: cameraStyle) { _, _ in
             updateCamera(animated: true)
-            if newStyle == .streetPOV {
-                refreshLookAroundIfNeeded(force: true)
-            } else {
-                lookAroundTask?.cancel()
-            }
         }
-        .onChange(of: isRiding) { _, _ in
-            startPedalPulseIfNeeded()
+        .onChange(of: isRiding) { _, riding in
+            pedalPulse = riding
+            updateCamera(animated: true)
         }
     }
 
-    // MARK: - Animated Cyclist Avatars
+    // MARK: - Directional Cyclist Avatar
 
     private var cyclistMapAvatar: some View {
         ZStack {
-            // Subtle cadence pulse ring while actively pedaling
+            // Forward direction chevron pointing UP (since the chase camera aligns heading = UP!)
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.cyan)
+                .offset(y: -24)
+                .shadow(color: .black.opacity(0.6), radius: 3)
+
+            // Cadence pulse aura
             Circle()
-                .fill(Color(red: 0.05, green: 0.85, blue: 0.72).opacity(isRiding ? 0.30 : 0.16))
-                .frame(width: pedalPulse && isRiding ? 46 : 34, height: pedalPulse && isRiding ? 46 : 34)
+                .fill(Color.cyan.opacity(isRiding ? 0.30 : 0.16))
+                .frame(width: pedalPulse && isRiding ? 44 : 34, height: pedalPulse && isRiding ? 44 : 34)
                 .animation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true), value: pedalPulse)
 
-            // Cyclist badge
+            // Crisp orange/coral cyclist badge
             Circle()
                 .fill(
                     LinearGradient(
@@ -193,7 +153,7 @@ public struct LiveWorldMapView: View {
                 )
                 .frame(width: 28, height: 28)
                 .overlay(Circle().stroke(Color.white, lineWidth: 2.5))
-                .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                .shadow(color: .black.opacity(0.5), radius: 5, y: 2)
 
             Image(systemName: "bicycle")
                 .font(.system(size: 13, weight: .bold))
@@ -201,52 +161,46 @@ public struct LiveWorldMapView: View {
         }
     }
 
-    private var streetPOVAvatarHUD: some View {
-        VStack(spacing: 4) {
-            ZStack {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .frame(width: 62, height: 62)
-                    .overlay(
-                        Circle().stroke(
-                            LinearGradient(colors: [.mint, .orange], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 2.5
-                        )
-                    )
-                Image(systemName: "figure.outdoor.cycle")
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .offset(y: (isRiding && pedalPulse) ? -1.5 : 1.5)
-                    .animation(.easeInOut(duration: 0.4).repeatForever(autoreverses: true), value: pedalPulse)
-            }
-            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+    // MARK: - Forward Look-Ahead Camera Framing
 
-            if abs(gradePercent) >= 0.4 {
-                Text(String(format: "%+.1f%%", gradePercent))
-                    .font(.caption2.bold().monospacedDigit())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(gradePercent > 2.5 ? Color.orange.opacity(0.85) : Color.black.opacity(0.65), in: Capsule())
-                    .foregroundStyle(.white)
-            }
-        }
-    }
-
-    // MARK: - Camera & Look Around Updates
-
-    private func startPedalPulseIfNeeded() {
-        pedalPulse = isRiding
-    }
-
+    /// Computes a look-ahead camera target strictly ahead of the rider along `riderHeading`
+    /// so the rider sits cleanly in the visible road area while showing a wide stretch of road ahead.
     private func updateCamera(animated: Bool) {
-        let distance: CLLocationDistance = (cameraStyle == .detailed3D) ? 115 : 175
-        let pitch: Double = (cameraStyle == .detailed3D) ? 74 : 68
+        let distance: CLLocationDistance
+        let pitch: Double
+        let lookAheadMeters: Double
+
+        switch cameraStyle {
+        case .detailed3D:
+            // Wide, clear 3D Park view so you easily see curves, trees, and upcoming climbs
+            distance = 350
+            pitch = 64
+            lookAheadMeters = 135
+        case .satellite3D:
+            // High-clarity aerial 3D satellite view
+            distance = 430
+            pitch = 60
+            lookAheadMeters = 165
+        case .riderPOV:
+            // Low-angle forward-facing perspective straight down the paved park drive
+            distance = 170
+            pitch = 75
+            lookAheadMeters = 105
+        }
+
+        let targetCoord = offsetCoordinate(
+            from: riderCoordinate,
+            distanceMeters: lookAheadMeters,
+            bearingDegrees: riderHeading
+        )
+
         let camera = MapCamera(
-            centerCoordinate: riderCoordinate,
+            centerCoordinate: targetCoord,
             distance: distance,
             heading: riderHeading,
             pitch: pitch
         )
+
         if animated {
             withAnimation(.easeInOut(duration: 0.85)) {
                 cameraPosition = .camera(camera)
@@ -256,33 +210,22 @@ public struct LiveWorldMapView: View {
         }
     }
 
-    private func refreshLookAroundIfNeeded(force: Bool) {
-        let current = riderCoordinate
-        if !force, let last = lastLookAroundCoordinate {
-            let movedMeters = CLLocation(latitude: last.latitude, longitude: last.longitude)
-                .distance(from: CLLocation(latitude: current.latitude, longitude: current.longitude))
-            if movedMeters < 22 { return }
-        }
-        lastLookAroundCoordinate = current
+    private func offsetCoordinate(
+        from origin: CLLocationCoordinate2D,
+        distanceMeters: Double,
+        bearingDegrees: Double
+    ) -> CLLocationCoordinate2D {
+        let earthRadius = 6_371_000.0
+        let angularDist = distanceMeters / earthRadius
+        let bearing = bearingDegrees * .pi / 180.0
+        let lat1 = origin.latitude * .pi / 180.0
+        let lon1 = origin.longitude * .pi / 180.0
 
-        lookAroundTask?.cancel()
-        lookAroundTask = Task {
-            let request = MKLookAroundSceneRequest(coordinate: current)
-            do {
-                let scene = try await request.scene
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        self.lookAroundScene = scene
-                        self.lookAroundUnavailableHere = (scene == nil)
-                    }
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    self.lookAroundUnavailableHere = (self.lookAroundScene == nil)
-                }
-            }
-        }
+        let lat2 = asin(sin(lat1) * cos(angularDist) + cos(lat1) * sin(angularDist) * cos(bearing))
+        let lon2 = lon1 + atan2(
+            sin(bearing) * sin(angularDist) * cos(lat1),
+            cos(angularDist) - sin(lat1) * sin(lat2)
+        )
+        return CLLocationCoordinate2D(latitude: lat2 * 180.0 / .pi, longitude: lon2 * 180.0 / .pi)
     }
 }

@@ -3,11 +3,13 @@ import Charts
 import TriCore
 
 /// Primary live indoor cycling cockpit combining:
-/// - Switchable Virtual World (SceneKit 3D), Live World (MapKit 3D Flyover), and Data HUD
+/// - Switchable Virtual World (SceneKit 3D), Live World (MapKit 3D Park / Satellite / Rider POV), and Data HUD
+/// - Rich Pre-Ride Data Hub & Structured Workout Plan Preview before starting
+/// - On-screen GPX course text cues & workout coaching banners
 /// - Instant ERG target control (e.g. 180W) + 1-tap Free Ride / SIM override
-/// - 24-speed Zwift Cog virtual shifting paddles (+ Mac keyboard shortcuts)
+/// - Clean single-line 24-speed Zwift Cog virtual shifting paddles (+ Mac keyboard shortcuts)
 /// - Live Polar H10 chest strap vs Apple Watch optical HR comparison
-/// - Real-time Swift Charts power & heart rate stream
+/// - Smooth dual-series Swift Charts power & heart rate stream
 public struct RideCockpitView: View {
     @EnvironmentObject private var store: TriFlowStore
     @ObservedObject private var engine: RideSessionEngine
@@ -15,6 +17,8 @@ public struct RideCockpitView: View {
 
     @State private var showSensorSheet = false
     @State private var showQuickERGAlert = false
+    @State private var showWorkoutPlanSheet = false
+    @State private var showWorkoutPickerSheet = false
     @State private var quickERGInput: String = "180"
     @State private var liveCameraStyle: LiveWorldCameraStyle = .detailed3D
 
@@ -47,29 +51,29 @@ public struct RideCockpitView: View {
                     liveCameraStyleBar
                 }
 
-                if let cue = engine.activeCoachCue, engine.isRiding {
-                    Text(cue)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
+                // Active on-screen GPX text cue OR structured workout coaching cue
+                if engine.isRiding {
+                    activeCueBanner
                 }
 
-                Spacer()
-
                 if engine.isRiding {
+                    Spacer(minLength: 8)
                     liveMetricsGrid
-                    if engine.worldMode != .dataOnly {
-                        compactChartStrip
-                    } else {
+                    if engine.worldMode == .dataOnly {
                         expandedChartPanel
+                    } else {
+                        compactChartStrip
                     }
                     rideActionControls
+                } else if engine.worldMode == .dataOnly {
+                    dataHUDPreRideView
                 } else {
+                    Spacer(minLength: 12)
                     readyToRideCard
                 }
             }
-            .padding()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
         .sheet(isPresented: $showSensorSheet) {
             NavigationStack {
@@ -81,6 +85,21 @@ public struct RideCockpitView: View {
                     }
             }
             .frame(minWidth: 420, minHeight: 480)
+        }
+        .sheet(isPresented: $showWorkoutPlanSheet) {
+            if let workout = engine.activeWorkout {
+                WorkoutPlanPreviewSheet(
+                    workout: workout,
+                    ftpWatts: store.settings.ftpWatts,
+                    onStartRide: {
+                        engine.startRide(workout: workout, route: engine.activeRoute, mode: .erg, world: engine.worldMode)
+                    }
+                )
+                .frame(minWidth: 420, minHeight: 540)
+            }
+        }
+        .sheet(isPresented: $showWorkoutPickerSheet) {
+            quickWorkoutPickerSheet
         }
         .alert("Set Quick ERG Target", isPresented: $showQuickERGAlert) {
             TextField("Target Watts (e.g. 180)", text: $quickERGInput)
@@ -119,10 +138,11 @@ public struct RideCockpitView: View {
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.45), Color.clear, Color.black.opacity(0.65)],
+                    colors: [Color.black.opacity(0.35), Color.clear, Color.black.opacity(0.55)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
+                .allowsHitTesting(false)
             )
         case .liveMap3D:
             LiveWorldMapView(
@@ -137,14 +157,52 @@ public struct RideCockpitView: View {
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.38), Color.clear, Color.black.opacity(0.68)],
+                    colors: [Color.black.opacity(0.30), Color.clear, Color.black.opacity(0.55)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .allowsHitTesting(false)
             )
         case .dataOnly:
-            Color(white: 0.08)
+            TriTheme.heroBackground
+        }
+    }
+
+    // MARK: - Top Control Bar & Camera Style Pills
+
+    private var topControlBar: some View {
+        HStack(spacing: 8) {
+            Picker("World", selection: $engine.worldMode) {
+                ForEach(WorldDisplayMode.allCases) { mode in
+                    Text(mode.shortLabel).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 260)
+
+            Spacer(minLength: 4)
+
+            Button {
+                showSensorSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(trainerStatusColor)
+                        .frame(width: 8, height: 8)
+                    Text(sensors.useSimulator ? "Sim" : (sensors.trainerState == .connected ? "KICKR" : "Sensors"))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    if sensors.heartRateState == .connected || sensors.heartRateState == .simulated {
+                        Image(systemName: "heart.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -159,10 +217,11 @@ public struct RideCockpitView: View {
                 } label: {
                     Label(style.rawValue, systemImage: style.icon)
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(
-                            isSelected ? AnyShapeStyle(Color.cyan.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial),
+                            isSelected ? AnyShapeStyle(Color.cyan.opacity(0.92)) : AnyShapeStyle(.ultraThinMaterial),
                             in: Capsule()
                         )
                         .foregroundStyle(isSelected ? .black : .primary)
@@ -173,40 +232,46 @@ public struct RideCockpitView: View {
         }
     }
 
-    // MARK: - Top Control Bar
-
-    private var topControlBar: some View {
-        HStack(spacing: 10) {
-            Picker("World", selection: $engine.worldMode) {
-                ForEach(WorldDisplayMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
+    /// Displays on-screen GPX waypoint/landmark cues OR structured workout coach prompts cleanly near the top.
+    @ViewBuilder
+    private var activeCueBanner: some View {
+        if let coachCue = engine.activeCoachCue, !coachCue.isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "megaphone.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(.yellow)
+                Text(coachCue)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 320)
-
-            Spacer()
-
-            Button {
-                showSensorSheet = true
-            } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(trainerStatusColor)
-                        .frame(width: 8, height: 8)
-                    Text(sensors.useSimulator ? "Sim" : (sensors.trainerState == .connected ? "KICKR" : "Sensors"))
-                        .font(.caption.weight(.semibold))
-                    if sensors.heartRateState == .connected || sensors.heartRateState == .simulated {
-                        Image(systemName: "heart.fill")
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.yellow.opacity(0.4), lineWidth: 1))
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else if let routeCue = engine.activeRouteCue {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "signpost.right.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(.cyan)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(routeCue.title)
+                        .font(.caption.bold())
+                        .foregroundStyle(.cyan)
+                    if !routeCue.message.isEmpty {
+                        Text(routeCue.message)
                             .font(.caption2)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.cyan.opacity(0.4), lineWidth: 1))
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
@@ -219,65 +284,300 @@ public struct RideCockpitView: View {
         }
     }
 
-    // MARK: - Ready Card (Before Starting Ride)
+    // MARK: - Rich Pre-Ride Data HUD View (Fixes Blank Screen Before Starting!)
 
-    private var readyToRideCard: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 4) {
-                Text(engine.activeWorkout?.title ?? engine.activeRoute.name)
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                Text(engine.activeWorkout != nil
-                     ? "Structured ERG Workout • \(engine.activeRoute.name)"
-                     : "\(engine.worldMode.displayName) • \(String(format: "%.1f", units.formatDistance(meters: engine.activeRoute.totalDistanceMeters))) \(units.distanceSymbol)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+    private var dataHUDPreRideView: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Sensor & Trainer Readiness Strip
+                TriGlassCard(accent: TriTheme.electricCyan) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("Trainer & Sensors", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.subheadline.bold())
+                            Spacer()
+                            Button("Configure") { showSensorSheet = true }
+                                .font(.caption.bold())
+                                .foregroundStyle(TriTheme.electricCyan)
+                                .buttonStyle(.plain)
+                        }
 
-            HStack(spacing: 12) {
-                Button {
-                    engine.startRide(workout: engine.activeWorkout, route: engine.activeRoute, mode: engine.activeWorkout != nil ? .erg : .sim, world: engine.worldMode)
-                } label: {
-                    Label("Start Ride", systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        HStack(spacing: 8) {
+                            sensorBadge(
+                                title: "Trainer",
+                                value: sensors.useSimulator ? "Simulator" : (sensors.trainerState == .connected ? "KICKR" : "Auto-Sim"),
+                                ok: sensors.useSimulator || sensors.trainerState == .connected
+                            )
+                            sensorBadge(
+                                title: "Heart Rate",
+                                value: sensors.heartRateState == .connected ? "Polar H10" : (sensors.useSimulator ? "Sim H10" : "Ready"),
+                                ok: sensors.heartRateState == .connected || sensors.useSimulator
+                            )
+                            sensorBadge(
+                                title: "FTP",
+                                value: "\(store.settings.ftpWatts) W",
+                                ok: true
+                            )
+                        }
+                    }
                 }
-                .buttonStyle(.borderedProminent)
 
-                Button {
-                    quickERGInput = "\(engine.manualERGTargetWatts)"
-                    showQuickERGAlert = true
-                } label: {
-                    Label("ERG \(engine.manualERGTargetWatts)W", systemImage: "bolt.fill")
-                        .font(.headline)
-                        .padding(.vertical, 10)
+                // Active Workout Plan OR Route Preview Card
+                if let workout = engine.activeWorkout {
+                    TriGlassCard(accent: TriTheme.coralOrange) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("STRUCTURED WORKOUT")
+                                        .font(.caption2.bold())
+                                        .tracking(1.0)
+                                        .foregroundStyle(TriTheme.coralOrange)
+                                    Text(workout.title)
+                                        .font(.headline)
+                                }
+                                Spacer()
+                                Button("Full Plan") { showWorkoutPlanSheet = true }
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(TriTheme.coralOrange.opacity(0.2), in: Capsule())
+                                    .foregroundStyle(TriTheme.coralOrange)
+                                    .buttonStyle(.plain)
+                            }
+
+                            WorkoutIntervalProfileBar(workout: workout, ftpWatts: store.settings.ftpWatts, height: 64)
+
+                            HStack(spacing: 14) {
+                                Label("\(Int(workout.totalDurationSeconds / 60)) min", systemImage: "clock")
+                                Label(String(format: "%.0f TSS", workout.estimatedTSS(ftpWatts: store.settings.ftpWatts)), systemImage: "flame")
+                                Label("\(workout.steps.count) steps", systemImage: "list.bullet")
+                                Spacer()
+                                Button("Change") { showWorkoutPickerSheet = true }
+                                    .font(.caption.bold())
+                                    .foregroundStyle(TriTheme.electricCyan)
+                                    .buttonStyle(.plain)
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    TriGlassCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("SELECTED COURSE")
+                                        .font(.caption2.bold())
+                                        .tracking(1.0)
+                                        .foregroundStyle(TriTheme.electricCyan)
+                                    Text(engine.activeRoute.name)
+                                        .font(.headline)
+                                }
+                                Spacer()
+                                Button("Add Workout") { showWorkoutPickerSheet = true }
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(TriTheme.electricCyan.opacity(0.2), in: Capsule())
+                                    .foregroundStyle(TriTheme.electricCyan)
+                                    .buttonStyle(.plain)
+                            }
+
+                            if engine.activeRoute.points.count >= 2 {
+                                Chart(engine.activeRoute.points, id: \.distanceMeters) { pt in
+                                    AreaMark(
+                                        x: .value("Dist", units.formatDistance(meters: pt.distanceMeters)),
+                                        y: .value("Elev", units.formatElevation(meters: pt.elevationMeters))
+                                    )
+                                    .foregroundStyle(LinearGradient(colors: [TriTheme.electricCyan.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom))
+                                    LineMark(
+                                        x: .value("Dist", units.formatDistance(meters: pt.distanceMeters)),
+                                        y: .value("Elev", units.formatElevation(meters: pt.elevationMeters))
+                                    )
+                                    .foregroundStyle(TriTheme.electricCyan)
+                                }
+                                .chartXAxis(.hidden)
+                                .chartYAxis(.hidden)
+                                .frame(height: 62)
+                            }
+
+                            HStack(spacing: 12) {
+                                Label(String(format: "%.1f %@", units.formatDistance(meters: engine.activeRoute.totalDistanceMeters), units.distanceSymbol), systemImage: "road.lanes")
+                                Label(String(format: "+%.0f %@", units.formatElevation(meters: engine.activeRoute.totalElevationGainMeters), units.elevationSymbol), systemImage: "mountain.2")
+                                if !engine.activeRoute.cues.isEmpty {
+                                    Label("\(engine.activeRoute.cues.count) cues", systemImage: "signpost.right.fill")
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                .buttonStyle(.bordered)
-            }
 
-            if sensors.trainerState == .disconnected {
-                Text("No trainer paired yet — tapping Start Ride activates the realistic KICKR CORE II & Polar H10 Simulator automatically, or tap Sensors above to pair via Bluetooth.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                // FTP Power Zones Reference Card
+                TriGlassCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("YOUR POWER ZONES (FTP \(store.settings.ftpWatts)W)")
+                            .font(.caption2.bold())
+                            .tracking(1.0)
+                            .foregroundStyle(.secondary)
+
+                        let ftp = max(50, store.settings.ftpWatts)
+                        let ranges: [(PowerZone, String)] = [
+                            (.recovery, "< \(Int(Double(ftp) * 0.55))W"),
+                            (.endurance, "\(Int(Double(ftp) * 0.56))–\(Int(Double(ftp) * 0.75))W"),
+                            (.tempo, "\(Int(Double(ftp) * 0.76))–\(Int(Double(ftp) * 0.90))W"),
+                            (.threshold, "\(Int(Double(ftp) * 0.91))–\(Int(Double(ftp) * 1.05))W"),
+                            (.vo2Max, "\(Int(Double(ftp) * 1.06))–\(Int(Double(ftp) * 1.20))W"),
+                            (.anaerobic, "> \(Int(Double(ftp) * 1.20))W")
+                        ]
+                        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                        LazyVGrid(columns: cols, spacing: 8) {
+                            ForEach(ranges, id: \.0.rawValue) { zone, text in
+                                HStack(spacing: 6) {
+                                    Circle().fill(zoneColor(zone)).frame(width: 8, height: 8)
+                                    Text(zone.shortCode).font(.caption.bold()).foregroundStyle(zoneColor(zone))
+                                    Spacer()
+                                    Text(text).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }
+
+                // Primary Start Actions
+                readyActionButtons
             }
+            .padding(.bottom, 12)
         }
-        .padding(20)
-        .frame(maxWidth: 520)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    // MARK: - Live Telemetry HUD
+    private func sensorBadge(title: String, value: String, ok: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title.uppercased())
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.bold())
+                .foregroundStyle(ok ? .white : .secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    // MARK: - Ready Card (Virtual & Live World Before Starting Ride)
+
+    private var readyToRideCard: some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 4) {
+                Text(engine.activeWorkout?.title ?? engine.activeRoute.name)
+                    .font(.headline.bold())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+
+                Text(engine.activeWorkout != nil
+                     ? "Structured ERG • \(Int((engine.activeWorkout?.totalDurationSeconds ?? 0) / 60)) min • \(engine.activeRoute.name)"
+                     : "\(String(format: "%.1f", units.formatDistance(meters: engine.activeRoute.totalDistanceMeters))) \(units.distanceSymbol) • +\(String(format: "%.0f", units.formatElevation(meters: engine.activeRoute.totalElevationGainMeters))) \(units.elevationSymbol)\(engine.activeRoute.cues.isEmpty ? "" : " • \(engine.activeRoute.cues.count) cues")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            // Inline Structured Workout Plan Preview right before starting!
+            if let workout = engine.activeWorkout {
+                VStack(spacing: 6) {
+                    WorkoutIntervalProfileBar(workout: workout, ftpWatts: store.settings.ftpWatts, height: 42)
+                    HStack {
+                        Button {
+                            showWorkoutPlanSheet = true
+                        } label: {
+                            Label("View \(workout.steps.count)-Step Plan", systemImage: "list.bullet.rectangle")
+                                .font(.caption.bold())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.cyan)
+
+                        Spacer()
+
+                        Button("Switch Workout") {
+                            showWorkoutPickerSheet = true
+                        }
+                        .font(.caption.bold())
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+            } else {
+                Button {
+                    showWorkoutPickerSheet = true
+                } label: {
+                    Label("Add Structured ERG Workout Plan", systemImage: "bolt.heart.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+            }
+
+            readyActionButtons
+        }
+        .padding(16)
+        .frame(maxWidth: 500)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private var readyActionButtons: some View {
+        HStack(spacing: 10) {
+            Button {
+                engine.startRide(
+                    workout: engine.activeWorkout,
+                    route: engine.activeRoute,
+                    mode: engine.activeWorkout != nil ? .erg : .sim,
+                    world: engine.worldMode
+                )
+            } label: {
+                Label("Start Ride", systemImage: "play.fill")
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(TriTheme.brandGradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                quickERGInput = "\(engine.manualERGTargetWatts)"
+                showQuickERGAlert = true
+            } label: {
+                Label("ERG \(engine.manualERGTargetWatts)W", systemImage: "bolt.fill")
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Compact Live Telemetry HUD (Leaves Upper ~55% Open for the Road Ahead!)
 
     private var liveMetricsGrid: some View {
-        VStack(spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 // Primary Power Card
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text("POWER")
-                            .font(.caption2.bold())
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text(currentZone.shortCode)
@@ -288,13 +588,15 @@ public struct RideCockpitView: View {
                             .foregroundStyle(zoneColor(currentZone))
                     }
 
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text("\(displayedWatts)")
-                            .font(.system(size: 46, weight: .heavy, design: .rounded))
+                            .font(.system(size: 38, weight: .heavy, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(zoneColor(currentZone))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                         Text("W")
-                            .font(.headline)
+                            .font(.subheadline.bold())
                             .foregroundStyle(.secondary)
                     }
 
@@ -303,29 +605,32 @@ public struct RideCockpitView: View {
                             Image(systemName: engine.isERGRecoveryGuardActive ? "exclamationmark.triangle.fill" : "lock.fill")
                                 .font(.caption2)
                             Text(engine.isERGRecoveryGuardActive ? "Guard \(target)W" : "ERG \(target)W")
-                                .font(.caption.bold())
+                                .font(.caption2.bold())
+                                .lineLimit(1)
                         }
                         .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .cyan)
                     } else {
-                        Text("\(engine.controlMode.displayName) • Gear \(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
-                            .font(.caption.bold())
+                        Text("\(engine.controlMode.displayName) • G\(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
+                            .font(.caption2.bold())
                             .foregroundStyle(.orange)
+                            .lineLimit(1)
                     }
                 }
-                .padding(12)
+                .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 // Dual Heart Rate Comparison Card (Polar H10 Chest vs Apple Watch Wrist)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Label("HEART RATE", systemImage: "heart.fill")
-                            .font(.caption2.bold())
+                        Label("HR", systemImage: "heart.fill")
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.red)
                         Spacer()
                         if let delta = engine.telemetry.watchVsChestHeartRateDelta {
                             Text("Watch \(delta >= 0 ? "+\(delta)" : "\(delta)")")
-                                .font(.caption2.bold())
+                                .font(.system(size: 10, weight: .bold))
+                                .lineLimit(1)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(abs(delta) <= 3 ? Color.green.opacity(0.25) : Color.orange.opacity(0.25), in: Capsule())
@@ -333,34 +638,37 @@ public struct RideCockpitView: View {
                         }
                     }
 
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(engine.telemetry.chestHeartRateBPM.map(String.init) ?? "--")
-                            .font(.system(size: 46, weight: .heavy, design: .rounded))
+                            .font(.system(size: 38, weight: .heavy, design: .rounded))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                         Text("bpm")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
-                    HStack(spacing: 8) {
-                        Text("H10 Chest")
+                    HStack(spacing: 6) {
+                        Text("H10")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         if let watchHR = engine.telemetry.watchHeartRateBPM {
                             Text("• Watch \(watchHR)")
                                 .font(.caption2.bold())
                                 .foregroundStyle(.pink)
+                                .lineLimit(1)
                         }
                     }
                 }
-                .padding(12)
+                .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
 
             // Secondary Telemetry Row
-            HStack(spacing: 8) {
-                metricPill(title: "CADENCE", value: "\(Int(engine.telemetry.cadenceRPM.rounded()))", unit: "rpm")
+            HStack(spacing: 6) {
+                metricPill(title: "CAD", value: "\(Int(engine.telemetry.cadenceRPM.rounded()))", unit: "rpm")
                 metricPill(
                     title: "SPEED",
                     value: String(format: "%.1f", units.formatSpeed(metersPerSecond: engine.telemetry.speedMetersPerSecond)),
@@ -382,26 +690,31 @@ public struct RideCockpitView: View {
     }
 
     private func metricPill(title: String, value: String, unit: String) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             Text(title)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(value)
-                    .font(.subheadline.bold().monospacedDigit())
+                    .font(.caption.bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 if !unit.isEmpty {
                     Text(unit)
-                        .font(.system(size: 9))
+                        .font(.system(size: 8))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, 6)
+        .padding(.horizontal, 2)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    // MARK: - Live Telemetry Chart
+    // MARK: - Smooth Dual-Series Live Telemetry Chart (Fixes Sawtooth Bug!)
 
     private var compactChartStrip: some View {
         Chart(engine.recentSamples, id: \.elapsedSeconds) { sample in
@@ -409,59 +722,82 @@ public struct RideCockpitView: View {
                 x: .value("Time", sample.elapsedSeconds),
                 y: .value("Watts", sample.powerWatts)
             )
-            .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom))
+            .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.38), .clear], startPoint: .top, endPoint: .bottom))
 
             LineMark(
                 x: .value("Time", sample.elapsedSeconds),
-                y: .value("Watts", sample.powerWatts)
+                y: .value("Watts", sample.powerWatts),
+                series: .value("Metric", "Power")
             )
             .foregroundStyle(.cyan)
+            .lineStyle(StrokeStyle(lineWidth: 2))
 
             if let hr = sample.chestHeartRateBPM {
                 LineMark(
                     x: .value("Time", sample.elapsedSeconds),
-                    y: .value("HR", hr)
+                    y: .value("HR", hr),
+                    series: .value("Metric", "HR")
                 )
                 .foregroundStyle(.red)
+                .lineStyle(StrokeStyle(lineWidth: 1.6))
             }
         }
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
-        .frame(height: 64)
+        .frame(height: 46)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var expandedChartPanel: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Live Power (Cyan) & Polar H10 Heart Rate (Red)")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Circle().fill(.cyan).frame(width: 7, height: 7)
+                    Text("Power (W)").font(.caption2.bold()).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(.red).frame(width: 7, height: 7)
+                    Text("Polar H10 (bpm)").font(.caption2.bold()).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
             Chart(engine.recentSamples, id: \.elapsedSeconds) { sample in
-                LineMark(
+                AreaMark(
                     x: .value("Time", sample.elapsedSeconds),
                     y: .value("Watts", sample.powerWatts)
                 )
+                .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Time", sample.elapsedSeconds),
+                    y: .value("Watts", sample.powerWatts),
+                    series: .value("Metric", "Power")
+                )
                 .foregroundStyle(.cyan)
+                .lineStyle(StrokeStyle(lineWidth: 2.2))
+
                 if let hr = sample.chestHeartRateBPM {
                     LineMark(
                         x: .value("Time", sample.elapsedSeconds),
-                        y: .value("HR", hr)
+                        y: .value("HR", hr),
+                        series: .value("Metric", "HR")
                     )
                     .foregroundStyle(.red)
+                    .lineStyle(StrokeStyle(lineWidth: 1.8))
                 }
             }
-            .frame(height: 180)
+            .frame(height: 185)
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    // MARK: - Ride Action Controls (ERG Override + 24-Speed Virtual Shifting + Finish)
+    // MARK: - Clean Non-Wrapping Ride Action Controls
 
     private var rideActionControls: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             // Mode Switcher (ERG vs SIM vs Free Ride)
             Picker("Control Mode", selection: Binding(
                 get: { engine.controlMode },
@@ -473,47 +809,32 @@ public struct RideCockpitView: View {
             }
             .pickerStyle(.segmented)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if engine.controlMode == .erg {
-                    Button {
+                    compactActionPill(title: "−5W", systemImage: "minus") {
                         engine.adjustTargetPower(deltaWatts: -5)
-                    } label: {
-                        Label("-5W", systemImage: "minus.circle.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
                     .keyboardShortcut(.downArrow, modifiers: [])
 
-                    Button {
+                    compactActionPill(title: "+5W", systemImage: "plus") {
                         engine.adjustTargetPower(deltaWatts: 5)
-                    } label: {
-                        Label("+5W", systemImage: "plus.circle.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
                     .keyboardShortcut(.upArrow, modifiers: [])
                 } else {
-                    // 24-Speed Virtual Shifting Paddles for Zwift Cog
-                    Button {
+                    // Clean single-line 24-speed virtual shift paddles (NEVER wraps vertically!)
+                    compactActionPill(title: "Down", systemImage: "chevron.down") {
                         engine.shiftGear(delta: -1)
-                    } label: {
-                        Label("Gear −", systemImage: "chevron.down.circle.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
                     .keyboardShortcut("[", modifiers: [])
 
                     Text("G\(engine.virtualGear)")
-                        .font(.headline.monospacedDigit())
-                        .frame(minWidth: 44)
+                        .font(.subheadline.bold().monospacedDigit())
+                        .lineLimit(1)
+                        .frame(minWidth: 38)
 
-                    Button {
+                    compactActionPill(title: "Up", systemImage: "chevron.up") {
                         engine.shiftGear(delta: 1)
-                    } label: {
-                        Label("Gear +", systemImage: "chevron.up.circle.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
                     .keyboardShortcut("]", modifiers: [])
                 }
 
@@ -521,37 +842,104 @@ public struct RideCockpitView: View {
                     engine.togglePause()
                 } label: {
                     Image(systemName: engine.isPaused ? "play.fill" : "pause.fill")
-                        .frame(width: 44, height: 32)
+                        .font(.subheadline.bold())
+                        .frame(width: 46, height: 38)
+                        .background(engine.isPaused ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(engine.isPaused ? .green : .orange)
+                .buttonStyle(.plain)
                 .keyboardShortcut(.space, modifiers: [])
 
-                Button(role: .destructive) {
+                Button {
                     if let completed = engine.finishRide() {
                         store.pendingSummaryRide = completed
                     }
                 } label: {
                     Image(systemName: "stop.fill")
-                        .frame(width: 44, height: 32)
+                        .font(.subheadline.bold())
+                        .frame(width: 46, height: 38)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .buttonStyle(.plain)
             }
         }
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func compactActionPill(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.caption.bold())
+                Text(title)
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 38)
+            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Quick Workout Switcher Sheet (Pick & Inspect Before Riding)
+
+    private var quickWorkoutPickerSheet: some View {
+        NavigationStack {
+            List {
+                if engine.activeWorkout != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            engine.prepareRide(workout: nil)
+                            showWorkoutPickerSheet = false
+                        } label: {
+                            Label("Clear Workout (Free / Route SIM Ride)", systemImage: "xmark.circle")
+                        }
+                    }
+                }
+
+                Section("Select a Structured Workout to Preview") {
+                    ForEach(StructuredWorkout.builtInLibrary) { workout in
+                        Button {
+                            engine.prepareRide(workout: workout)
+                            showWorkoutPickerSheet = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(workout.title)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text("\(Int(workout.totalDurationSeconds / 60)) min")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                }
+                                WorkoutIntervalProfileBar(workout: workout, ftpWatts: store.settings.ftpWatts, height: 28)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Choose Workout")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showWorkoutPickerSheet = false }
+                }
+            }
+        }
+        .frame(minWidth: 380, minHeight: 440)
     }
 
     private func zoneColor(_ zone: PowerZone) -> Color {
-        switch zone {
-        case .recovery: return .gray
-        case .endurance: return .blue
-        case .tempo: return .green
-        case .threshold: return .yellow
-        case .vo2Max: return .orange
-        case .anaerobic: return .pink
-        }
+        WorkoutIntervalProfileBar.zoneColor(zone)
     }
 
     private func formatClock(_ seconds: TimeInterval) -> String {
@@ -559,7 +947,6 @@ public struct RideCockpitView: View {
         let h = total / 3600
         let m = (total % 3600) / 60
         let s = total % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%02d:%02d", m, s)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
 }

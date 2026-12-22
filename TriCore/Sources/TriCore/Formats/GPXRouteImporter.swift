@@ -22,8 +22,9 @@ public enum GPXRouteImporter {
             throw ImportError.failedToParse
         }
 
-        // Collect raw (lat, lon, ele) from tracks first, falling back to routes
+        // Collect raw (lat, lon, ele) and inline point text cues from tracks first, falling back to routes
         var rawPoints: [(lat: Double, lon: Double, ele: Double)] = []
+        var rawCues: [(lat: Double, lon: Double, title: String, message: String)] = []
         var routeName = gpx.metadata?.name ?? ""
 
         for track in gpx.tracks {
@@ -34,6 +35,11 @@ public enum GPXRouteImporter {
                 for pt in segment.points {
                     if let lat = pt.latitude, let lon = pt.longitude {
                         rawPoints.append((lat, lon, pt.elevation ?? 0.0))
+                        let title = (pt.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let desc = (pt.desc ?? pt.comment ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !title.isEmpty || !desc.isEmpty {
+                            rawCues.append((lat, lon, title.isEmpty ? "Course Note" : title, desc))
+                        }
                     }
                 }
             }
@@ -47,8 +53,23 @@ public enum GPXRouteImporter {
                 for pt in route.points {
                     if let lat = pt.latitude, let lon = pt.longitude {
                         rawPoints.append((lat, lon, pt.elevation ?? 0.0))
+                        let title = (pt.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let desc = (pt.desc ?? pt.comment ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !title.isEmpty || !desc.isEmpty {
+                            rawCues.append((lat, lon, title.isEmpty ? "Course Note" : title, desc))
+                        }
                     }
                 }
+            }
+        }
+
+        // Also extract GPX top-level <wpt> waypoints (turn cues, climb notes, water stops, coaching text)
+        for wpt in gpx.waypoints {
+            guard let lat = wpt.latitude, let lon = wpt.longitude else { continue }
+            let title = (wpt.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let desc = (wpt.desc ?? wpt.comment ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty || !desc.isEmpty {
+                rawCues.append((lat, lon, title.isEmpty ? "Waypoint" : title, desc))
             }
         }
 
@@ -58,15 +79,17 @@ public enum GPXRouteImporter {
 
         return buildSmoothedCourse(
             rawPoints: rawPoints,
-            name: routeName.isEmpty ? fallbackName : routeName
+            name: routeName.isEmpty ? fallbackName : routeName,
+            rawCues: rawCues
         )
     }
 
-    /// Builds a smoothed, trainer-ready `RouteCourse` from raw GPS coordinates.
+    /// Builds a smoothed, trainer-ready `RouteCourse` from raw GPS coordinates and optional GPX text cues.
     public static func buildSmoothedCourse(
         rawPoints: [(lat: Double, lon: Double, ele: Double)],
         name: String,
-        smoothingRadiusMeters: Double = 60.0
+        smoothingRadiusMeters: Double = 60.0,
+        rawCues: [(lat: Double, lon: Double, title: String, message: String)] = []
     ) -> RouteCourse {
         // 1) Deduplicate near-zero steps and compute cumulative distance
         var filtered: [(lat: Double, lon: Double, ele: Double, dist: Double)] = []
@@ -148,16 +171,37 @@ public enum GPXRouteImporter {
             )
         }
 
+        // 4) Project any GPX <wpt> / point text cues onto their nearest track point distance
+        var projectedCues: [RouteCue] = []
+        for cue in rawCues {
+            var nearestDist = 0.0
+            var minMeters = Double.greatestFiniteMagnitude
+            for pt in trackPoints {
+                let distToPt = haversineMeters(lat1: cue.lat, lon1: cue.lon, lat2: pt.latitude, lon2: pt.longitude)
+                if distToPt < minMeters {
+                    minMeters = distToPt
+                    nearestDist = pt.distanceMeters
+                }
+            }
+            // Only keep cues within 500 m of the route corridor
+            if minMeters <= 500.0 {
+                projectedCues.append(RouteCue(distanceMeters: nearestDist, title: cue.title, message: cue.message))
+            }
+        }
+        projectedCues.sort { $0.distanceMeters < $1.distanceMeters }
+
         let totalDist = filtered.last?.dist ?? 0
+        let cueNote = projectedCues.isEmpty ? "" : " • \(projectedCues.count) on-screen cues"
         return RouteCourse(
             name: name,
-            summary: "Imported GPX route (\(filtered.count) points)",
+            summary: "Imported GPX route (\(filtered.count) points\(cueNote))",
             isRealWorldGPX: true,
             virtualTheme: .coastalIsland,
             totalDistanceMeters: totalDist,
             totalElevationGainMeters: totalGain,
             maxGradePercent: maxGrade,
-            points: trackPoints
+            points: trackPoints,
+            cues: projectedCues
         )
     }
 

@@ -207,6 +207,35 @@ final class TriCoreTests: XCTestCase {
         let cpMiles = UnitSystem.imperial.formatDistance(meters: central.totalDistanceMeters)
         XCTAssertGreaterThan(cpMiles, 5.4)
         XCTAssertLessThan(cpMiles, 6.4)
+        XCTAssertFalse(prospect.cues.isEmpty)
+        XCTAssertNotNil(prospect.activeCue(atDistance: 30))
+    }
+
+    func testGPXTextCueParsingAndActiveLookup() throws {
+        let gpxXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="TriFlowTests">
+          <wpt lat="40.66155" lon="-73.96405">
+            <name>Zoo Hill</name>
+            <desc>Drop 2 gears and stay seated!</desc>
+          </wpt>
+          <trk>
+            <name>Test Park</name>
+            <trkseg>
+              <trkpt lat="40.65885" lon="-73.96275"><ele>24</ele><name>Hill Base</name><desc>Get ready to climb</desc></trkpt>
+              <trkpt lat="40.66155" lon="-73.96405"><ele>34</ele></trkpt>
+              <trkpt lat="40.66405" lon="-73.96520"><ele>45</ele></trkpt>
+            </trkseg>
+          </trk>
+        </gpx>
+        """
+        let course = try GPXRouteImporter.importGPX(data: Data(gpxXML.utf8))
+        XCTAssertEqual(course.name, "Test Park")
+        XCTAssertEqual(course.cues.count, 2)
+        XCTAssertEqual(course.cues.first?.title, "Hill Base")
+        XCTAssertEqual(course.cues.last?.title, "Zoo Hill")
+        XCTAssertEqual(course.cues.last?.message, "Drop 2 gears and stay seated!")
+        XCTAssertNotNil(course.activeCue(atDistance: course.cues.last?.distanceMeters ?? 0, loop: false))
     }
 }
 

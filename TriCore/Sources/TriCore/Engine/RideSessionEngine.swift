@@ -20,6 +20,7 @@ public final class RideSessionEngine: ObservableObject {
     @Published public var currentStepIndex: Int = 0
     @Published public var stepElapsedSeconds: TimeInterval = 0
     @Published public var activeCoachCue: String?
+    @Published public var activeRouteCue: RouteCue?
 
     /// Manual ERG wattage setpoint when riding without a structured workout, or overriding target watts.
     @Published public var manualERGTargetWatts: Int = 180
@@ -75,6 +76,24 @@ public final class RideSessionEngine: ObservableObject {
 
     // MARK: - Session Lifecycle
 
+    /// Loads a structured workout or route into the cockpit preview without starting the timer yet,
+    /// so the athlete can review the full interval plan & route cues before pedaling.
+    public func prepareRide(
+        workout: StructuredWorkout? = nil,
+        route: RouteCourse? = nil,
+        world: WorldDisplayMode? = nil
+    ) {
+        if let route { activeRoute = route }
+        activeWorkout = workout
+        controlMode = workout != nil ? .erg : .sim
+        if let world {
+            worldMode = world
+        } else if let route {
+            worldMode = route.isRealWorldGPX ? .liveMap3D : .virtual3D
+        }
+        activeRouteCue = activeRoute.activeCue(atDistance: 0)
+    }
+
     public func startRide(
         workout: StructuredWorkout? = nil,
         route: RouteCourse? = nil,
@@ -100,6 +119,8 @@ public final class RideSessionEngine: ObservableObject {
         isPaused = false
         currentStepIndex = 0
         stepElapsedSeconds = 0
+        activeCoachCue = nil
+        activeRouteCue = activeRoute.activeCue(atDistance: 0)
         workoutIntensityBiasPercent = 100
         virtualGear = settings.virtualShifting.startGear
         allRecordedSamples.removeAll()
@@ -147,6 +168,8 @@ public final class RideSessionEngine: ObservableObject {
         timer = nil
         isRiding = false
         isPaused = false
+        activeCoachCue = nil
+        activeRouteCue = nil
         sensorManager.releaseTrainerControl()
 
         let start = rideStartDate ?? Date()
@@ -369,6 +392,7 @@ public final class RideSessionEngine: ObservableObject {
         let nextPoint = activeRoute.point(atDistance: newDistance)
         let elevDelta = nextPoint.elevationMeters - prevPoint.elevationMeters
         let newElevGain = telemetry.elevationGainMeters + max(0, elevDelta)
+        activeRouteCue = activeRoute.activeCue(atDistance: newDistance)
 
         // 5) Anti-death-spiral guard in ERG mode
         if controlMode == .erg && settings.ergRecoveryGuardEnabled {

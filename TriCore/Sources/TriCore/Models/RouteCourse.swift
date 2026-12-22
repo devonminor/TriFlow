@@ -47,6 +47,21 @@ public struct RouteTrackPoint: Codable, Equatable, Sendable {
     }
 }
 
+/// An on-screen text cue along a route (parsed from GPX `<wpt>` / `<desc>` / `<cmt>` or curated park landmarks).
+public struct RouteCue: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var distanceMeters: Double
+    public var title: String
+    public var message: String
+
+    public init(id: UUID = UUID(), distanceMeters: Double, title: String, message: String = "") {
+        self.id = id
+        self.distanceMeters = distanceMeters
+        self.title = title
+        self.message = message
+    }
+}
+
 /// A rideable route course — either a real-world imported GPX (Live World) or a built-in Virtual World course.
 public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
@@ -58,6 +73,7 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
     public var totalElevationGainMeters: Double
     public var maxGradePercent: Double
     public var points: [RouteTrackPoint]
+    public var cues: [RouteCue]
 
     public init(
         id: UUID = UUID(),
@@ -68,7 +84,8 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
         totalDistanceMeters: Double,
         totalElevationGainMeters: Double,
         maxGradePercent: Double,
-        points: [RouteTrackPoint]
+        points: [RouteTrackPoint],
+        cues: [RouteCue] = []
     ) {
         self.id = id
         self.name = name
@@ -79,12 +96,56 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
         self.totalElevationGainMeters = totalElevationGainMeters
         self.maxGradePercent = maxGradePercent
         self.points = points
+        self.cues = cues
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, summary, isRealWorldGPX, virtualTheme
+        case totalDistanceMeters, totalElevationGainMeters, maxGradePercent, points, cues
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decode(String.self, forKey: .name)
+        self.summary = try c.decode(String.self, forKey: .summary)
+        self.isRealWorldGPX = try c.decode(Bool.self, forKey: .isRealWorldGPX)
+        self.virtualTheme = try c.decodeIfPresent(VirtualWorldTheme.self, forKey: .virtualTheme) ?? .coastalIsland
+        self.totalDistanceMeters = try c.decode(Double.self, forKey: .totalDistanceMeters)
+        self.totalElevationGainMeters = try c.decode(Double.self, forKey: .totalElevationGainMeters)
+        self.maxGradePercent = try c.decode(Double.self, forKey: .maxGradePercent)
+        self.points = try c.decode([RouteTrackPoint].self, forKey: .points)
+        self.cues = try c.decodeIfPresent([RouteCue].self, forKey: .cues) ?? []
+    }
+
+    /// Returns an on-screen GPX/landmark cue when the rider is within `windowMeters` of the cue marker.
+    public func activeCue(atDistance distance: Double, windowMeters: Double = 110.0, loop: Bool = true) -> RouteCue? {
+        guard !cues.isEmpty, totalDistanceMeters > 0 else { return nil }
+        let d: Double
+        if loop {
+            let mod = distance.truncatingRemainder(dividingBy: totalDistanceMeters)
+            d = mod >= 0 ? mod : mod + totalDistanceMeters
+        } else {
+            d = min(max(0, distance), totalDistanceMeters)
+        }
+
+        var bestCue: RouteCue?
+        var bestDelta = Double.greatestFiniteMagnitude
+        for cue in cues {
+            let delta = d - cue.distanceMeters
+            let wrappedDelta = delta < -totalDistanceMeters / 2.0 ? delta + totalDistanceMeters : delta
+            if wrappedDelta >= -25.0 && wrappedDelta <= windowMeters && abs(wrappedDelta) < bestDelta {
+                bestDelta = abs(wrappedDelta)
+                bestCue = cue
+            }
+        }
+        return bestCue
     }
 
     /// Interpolates exact elevation, grade, lat/lon, and heading at any distance along the route.
     public func point(atDistance distance: Double, loop: Bool = true) -> RouteTrackPoint {
         guard !points.isEmpty else {
-            return RouteTrackPoint(distanceMeters: 0, latitude: 37.7749, longitude: -122.4194, elevationMeters: 0, gradePercent: 0)
+            return RouteTrackPoint(distanceMeters: 0, latitude: 40.67162, longitude: -73.97018, elevationMeters: 43, gradePercent: 0)
         }
         guard points.count > 1, totalDistanceMeters > 0 else { return points[0] }
 
@@ -166,6 +227,14 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
                 (40.66875, -73.96755, 47.0), // East Drive approaching Grand Army Plaza
                 (40.67065, -73.96885, 45.0), // East Drive finish bend
                 (40.67162, -73.97018, 43.0)  // Close loop at Grand Army Plaza South
+            ],
+            cues: [
+                RouteCue(distanceMeters: 20, title: "Grand Army Plaza", message: "Roll onto West Drive — settle into smooth 88–92 rpm cadence."),
+                RouteCue(distanceMeters: 780, title: "Long Meadow & Bandshell", message: "Fast gradual descent — shift up 2 gears and hold aero tuck."),
+                RouteCue(distanceMeters: 1520, title: "Bartel-Pritchard Curve", message: "Sweep left onto West Drive South toward Park Circle."),
+                RouteCue(distanceMeters: 2780, title: "South Lake Drive", message: "Flat, fast stretch skirting south of Prospect Park Lake — push tempo."),
+                RouteCue(distanceMeters: 3920, title: "Battle Pass / Zoo Hill", message: "3.9% climb ahead — drop 2–3 virtual gears and stay seated."),
+                RouteCue(distanceMeters: 4860, title: "East Drive Summit", message: "Over the top past the Zoo — accelerate smoothly to Grand Army Plaza!")
             ]
         ),
         // 2. Central Park Loop — Manhattan, NY (Counterclockwise full 6.0 mi park drive loop)
@@ -195,6 +264,13 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
                 (40.77640, -73.97545, 30.0), // West Drive / 72nd St
                 (40.77230, -73.97845, 33.0), // Tavern on the Green rise
                 (40.76865, -73.98105, 26.0)  // Close loop at Columbus Circle
+            ],
+            cues: [
+                RouteCue(distanceMeters: 30, title: "Columbus Circle", message: "Head east across South Drive toward 59th & 5th."),
+                RouteCue(distanceMeters: 1550, title: "Cat Hill Climb", message: "Punchy rise past 72nd St — keep cadence crisp."),
+                RouteCue(distanceMeters: 2850, title: "Reservoir Straight", message: "Fast aero section past Engineers Gate — lock into race pace."),
+                RouteCue(distanceMeters: 4650, title: "Harlem Hill", message: "5.1% climb around the North Woods — shift down and climb steady!"),
+                RouteCue(distanceMeters: 6450, title: "West Drive Rollers", message: "Fast rolling sprint back down past Tavern on the Green.")
             ]
         ),
         // 3. Red Rock Canyon Scenic Loop (Virtual Desert — inland Nevada road coordinates)
@@ -262,7 +338,8 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
         summary: String,
         isRealWorldGPX: Bool,
         theme: VirtualWorldTheme,
-        waypoints: [(lat: Double, lon: Double, elev: Double)]
+        waypoints: [(lat: Double, lon: Double, elev: Double)],
+        cues: [RouteCue] = []
     ) -> RouteCourse {
         guard waypoints.count >= 2 else {
             return RouteCourse(
@@ -273,7 +350,8 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
                 totalDistanceMeters: 0,
                 totalElevationGainMeters: 0,
                 maxGradePercent: 0,
-                points: []
+                points: [],
+                cues: cues
             )
         }
 
@@ -323,7 +401,8 @@ public struct RouteCourse: Codable, Identifiable, Equatable, Sendable {
             totalDistanceMeters: cumulativeDist,
             totalElevationGainMeters: totalGain,
             maxGradePercent: maxGrade,
-            points: points
+            points: points,
+            cues: cues
         )
     }
 

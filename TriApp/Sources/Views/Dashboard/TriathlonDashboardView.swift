@@ -82,19 +82,18 @@ public struct TriathlonDashboardView: View {
     }
 
     public var body: some View {
-        ZStack {
-            TriTheme.heroBackground
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
-                    headerCard
-                    disciplinesGrid
-                    nextUpRecommendationCard
-                    recentActivitySection
-                }
-                .padding()
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 24) {
+                headerCard
+                disciplinesGrid
+                nextUpRecommendationCard
+                recentActivitySection
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
         }
+        .background(TriTheme.heroBackground)
         .preferredColorScheme(.dark)
         .navigationTitle("Training")
         .toolbar {
@@ -131,39 +130,42 @@ public struct TriathlonDashboardView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("TRIATHLON HUB")
                         .font(.caption2.bold())
-                        .tracking(1.4)
+                        .tracking(1.3)
                         .foregroundStyle(TriTheme.electricCyan)
                     Text(greeting)
-                        .font(.system(size: 26, weight: .heavy, design: .rounded))
-                    Text("\(done) of \(totalWeeklyGoal) sessions completed")
+                        .font(.system(size: 24, weight: .heavy, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text("\(done) of \(totalWeeklyGoal) sessions this week")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         statPill(icon: "bolt.fill", text: "\(store.settings.ftpWatts)W FTP", color: TriTheme.electricCyan)
-                        statPill(icon: "scalemass.fill", text: "\(Int(units.formatWeight(kilograms: store.settings.weightKg).rounded())) \(units.weightSymbol)", color: .white.opacity(0.8))
+                        statPill(icon: "scalemass.fill", text: "\(Int(units.formatWeight(kilograms: store.settings.weightKg).rounded())) \(units.weightSymbol)", color: .white.opacity(0.85))
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 ZStack {
                     Circle()
-                        .stroke(Color.white.opacity(0.12), lineWidth: 9)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 8)
                     Circle()
                         .trim(from: 0, to: progress)
-                        .stroke(TriTheme.brandGradient, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                        .stroke(TriTheme.brandGradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text("\(Int((progress * 100).rounded()))%")
-                            .font(.system(size: 19, weight: .heavy, design: .rounded))
+                            .font(.system(size: 18, weight: .heavy, design: .rounded))
                             .monospacedDigit()
                         Text("GOAL")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 76, height: 76)
+                .frame(width: 72, height: 72)
             }
         }
     }
@@ -171,18 +173,18 @@ public struct TriathlonDashboardView: View {
     private func statPill(icon: String, text: String, color: Color) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon).font(.caption2)
-            Text(text).font(.caption2.bold())
+            Text(text).font(.caption2.bold()).lineLimit(1)
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
         .background(Color.white.opacity(0.08), in: Capsule())
     }
 
     // MARK: - 4-Discipline Triathlon Grid
 
     private var disciplinesGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -198,7 +200,7 @@ public struct TriathlonDashboardView: View {
                 }
             }
 
-            LazyVGrid(columns: columns, spacing: 12) {
+            LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(TrainingDiscipline.allCases) { discipline in
                     disciplineCard(discipline)
                 }
@@ -214,43 +216,47 @@ public struct TriathlonDashboardView: View {
         let isSelected = selectedDisciplineFilter == discipline
 
         return TriGlassCard(accent: isSelected ? color : nil) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Image(systemName: discipline.systemImage)
                         .font(.headline)
                         .foregroundStyle(color)
-                        .frame(width: 34, height: 34)
-                        .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 36, height: 36)
+                        .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     Spacer()
                     Text("\(done)/\(goal)")
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .font(.system(size: 19, weight: .heavy, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(done >= goal ? TriTheme.runEmerald : .white)
                 }
 
-                Text(discipline.displayName)
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(discipline.displayName)
+                        .font(.subheadline.bold())
+                        .lineLimit(1)
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.10))
-                        Capsule()
-                            .fill(color)
-                            .frame(width: geo.size.width * min(1.0, Double(done) / Double(goal)))
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.10))
+                            Capsule()
+                                .fill(color)
+                                .frame(width: geo.size.width * min(1.0, Double(done) / Double(goal)))
+                        }
                     }
+                    .frame(height: 6)
                 }
-                .frame(height: 6)
 
                 HStack {
                     Text("\(mins) min")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
                     if discipline == .cycling {
                         Button("Ride") { store.selectedTab = .ride }
                             .font(.caption.bold())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
                             .background(color, in: Capsule())
                             .foregroundStyle(.black)
                             .buttonStyle(.plain)
@@ -258,7 +264,7 @@ public struct TriathlonDashboardView: View {
                         Button("+ Log") { quickLogDiscipline = discipline }
                             .font(.caption.bold())
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 5)
                             .background(color.opacity(0.22), in: Capsule())
                             .foregroundStyle(color)
                             .buttonStyle(.plain)
@@ -283,23 +289,25 @@ public struct TriathlonDashboardView: View {
         return TriGlassCard(accent: color) {
             HStack(spacing: 14) {
                 Image(systemName: next.systemImage)
-                    .font(.title2.bold())
+                    .font(.title3.bold())
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(color, in: RoundedRectangle(cornerRadius: 14))
+                    .frame(width: 44, height: 44)
+                    .background(color, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("UP NEXT • \(next.displayName.uppercased())")
                         .font(.caption2.bold())
                         .tracking(1.0)
                         .foregroundStyle(color)
+                        .lineLimit(1)
                     Text(remaining > 0
-                         ? "\(remaining) session(s) left this week"
+                         ? "\(remaining) session\(remaining == 1 ? "" : "s") left this week"
                          : "Weekly target complete!")
                         .font(.subheadline.bold())
+                        .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 6)
 
                 Button(next == .cycling ? "Trainer" : "Log") {
                     if next == .cycling {
@@ -308,7 +316,7 @@ public struct TriathlonDashboardView: View {
                         quickLogDiscipline = next
                     }
                 }
-                .font(.subheadline.bold())
+                .font(.caption.bold())
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(color, in: Capsule())
@@ -347,7 +355,7 @@ public struct TriathlonDashboardView: View {
                             .foregroundStyle(TriTheme.electricCyan)
                         Text("No sessions logged yet")
                             .font(.subheadline.bold())
-                        Text("Launch your Wahoo KICKR CORE II ride, log a Strength/Swim/Run session above, or sync recent Apple Watch workouts.")
+                        Text("Launch your Wahoo KICKR CORE II ride, log a Strength/Swim/Run session above, or sync Apple Watch workouts.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -356,8 +364,8 @@ public struct TriathlonDashboardView: View {
                     .padding(.vertical, 8)
                 }
             } else {
-                VStack(spacing: 10) {
-                    ForEach(filtered.prefix(12)) { session in
+                VStack(spacing: 12) {
+                    ForEach(filtered.prefix(10)) { session in
                         activityRow(session)
                     }
                 }
@@ -374,15 +382,18 @@ public struct TriathlonDashboardView: View {
                     .font(.headline)
                     .foregroundStyle(color)
                     .frame(width: 38, height: 38)
-                    .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 11))
+                    .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(session.title).font(.subheadline.bold())
-                        Spacer()
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(session.title)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
                         Text(session.startDate, style: .date)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
 
                     HStack(spacing: 10) {
@@ -397,16 +408,19 @@ public struct TriathlonDashboardView: View {
                         if let watts = session.averagePowerWatts {
                             Text("\(watts)W")
                         }
-                        if let hr = session.averageHeartRateBPM {
-                            Text("\(hr) bpm")
-                        }
+                        Spacer(minLength: 0)
                         if let effort = session.effortScore {
                             Text("Effort \(effort)/10")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(TriTheme.coralOrange.opacity(0.18), in: Capsule())
                                 .foregroundStyle(TriTheme.coralOrange)
                         }
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
             }
         }

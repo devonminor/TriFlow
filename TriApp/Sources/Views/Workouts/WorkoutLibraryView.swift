@@ -3,7 +3,8 @@ import SwiftData
 import UniformTypeIdentifiers
 import TriCore
 
-/// Structured ERG workout library with Quick Target Wattage launcher (e.g., hold 180W) and `.zwo` file importer.
+/// Structured ERG workout library with visual interval profiles, pre-ride plan inspection,
+/// Quick Target Wattage launcher (e.g. hold 180W), and `.zwo` file importer.
 public struct WorkoutLibraryView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var store: TriFlowStore
@@ -13,6 +14,7 @@ public struct WorkoutLibraryView: View {
     @State private var quickMinutes: Int = 45
     @State private var isImportingZWO = false
     @State private var importError: String?
+    @State private var previewingWorkout: StructuredWorkout?
 
     public init() {}
 
@@ -23,7 +25,7 @@ public struct WorkoutLibraryView: View {
     public var body: some View {
         List {
             Section("Quick ERG Hold (Instant Target Power)") {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Stepper("Target Power: \(quickWatts) W", value: $quickWatts, in: 60...600, step: 5)
                     Stepper("Duration: \(quickMinutes) min", value: $quickMinutes, in: 10...240, step: 5)
                     Button {
@@ -37,7 +39,7 @@ public struct WorkoutLibraryView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
             }
 
             if !importedWorkouts.isEmpty {
@@ -64,6 +66,21 @@ public struct WorkoutLibraryView: View {
                 }
             }
         }
+        .sheet(item: $previewingWorkout) { workout in
+            WorkoutPlanPreviewSheet(
+                workout: workout,
+                ftpWatts: store.settings.ftpWatts,
+                onStartRide: {
+                    store.rideEngine.startRide(workout: workout, mode: .erg)
+                    store.selectedTab = .ride
+                },
+                onLoadInCockpit: {
+                    store.rideEngine.prepareRide(workout: workout)
+                    store.selectedTab = .ride
+                }
+            )
+            .frame(minWidth: 420, minHeight: 540)
+        }
         .fileImporter(
             isPresented: $isImportingZWO,
             allowedContentTypes: [UTType.xml, UTType(filenameExtension: "zwo") ?? .xml],
@@ -79,29 +96,43 @@ public struct WorkoutLibraryView: View {
     }
 
     private func workoutRow(_ workout: StructuredWorkout) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(workout.title).font(.headline)
-                Text(workout.description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                HStack(spacing: 12) {
-                    Label("\(Int(workout.totalDurationSeconds / 60)) min", systemImage: "clock")
-                    Label(String(format: "%.0f TSS", workout.estimatedTSS(ftpWatts: store.settings.ftpWatts)), systemImage: "flame")
-                    Text("\(workout.steps.count) steps")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(workout.title)
+                        .font(.headline)
+                    Text(workout.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Preview") {
+                    previewingWorkout = workout
+                }
+                .font(.caption.bold())
+                .buttonStyle(.borderedProminent)
             }
-            Spacer()
-            Button("Ride") {
-                store.rideEngine.startRide(workout: workout, mode: .erg)
-                store.selectedTab = .ride
+
+            WorkoutIntervalProfileBar(
+                workout: workout,
+                ftpWatts: store.settings.ftpWatts,
+                height: 36
+            )
+
+            HStack(spacing: 14) {
+                Label("\(Int(workout.totalDurationSeconds / 60)) min", systemImage: "clock")
+                Label(String(format: "%.0f TSS", workout.estimatedTSS(ftpWatts: store.settings.ftpWatts)), systemImage: "flame")
+                Label("\(workout.steps.count) steps", systemImage: "list.bullet")
             }
-            .buttonStyle(.borderedProminent)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            previewingWorkout = workout
+        }
     }
 
     private func handleZWOImport(_ result: Result<[URL], Error>) {
