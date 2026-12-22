@@ -318,14 +318,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         view.isPlaying = true
         view.preferredFramesPerSecond = 60
 
-        // Chase camera framed so the cyclist sits cleanly ABOVE the bottom telemetry HUD
-        // while keeping a sweeping view of upcoming climbs and mountains ahead
+        // Chase camera framed so the ENTIRE cyclist & wheels sit cleanly at 34%–46% from top
+        // (completely ABOVE the bottom telemetry HUD) while steep climbs soar upward into the sky
         cameraNode.camera = SCNCamera()
         cameraNode.camera?.zNear = 0.2
         cameraNode.camera?.zFar = 580
         cameraNode.camera?.fieldOfView = 58
-        cameraNode.position = SCNVector3(0, 3.05, 3.8)
-        cameraNode.eulerAngles = SCNVector3(-0.32, 0, 0)
+        cameraNode.position = SCNVector3(0, 1.55, 3.8)
+        cameraNode.eulerAngles = SCNVector3(-0.24, 0, 0)
         scene.rootNode.addChildNode(cameraNode)
 
         // Warm directional sunlight + crisp hemisphere fill
@@ -364,7 +364,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
         // Build articulated 3D bike + pedaling cyclist positioned cleanly in the visible upper viewport
         buildArticulatedCyclist()
-        bikeRoot.position = SCNVector3(0, 0.08, -2.2)
+        bikeRoot.position = SCNVector3(0, 0.08, -3.8)
         scene.rootNode.addChildNode(bikeRoot)
 
         applyTheme(theme)
@@ -543,14 +543,16 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
         _ = (prevX, prevY, prevZ)
 
-        // Anchor bike height cleanly to road spine at bike z = -2.2 so wheels never float or clip
-        let bikeY = spinePoints.count > 1 ? spinePoints[1].y : 0.0
-        bikeRoot.position.y = SCNFloat(bikeY + 0.08)
+        // Anchor bike height cleanly to road spine at bike z = -3.8 so wheels sit flush on asphalt
+        let bikeSegIdx = min(spinePoints.count - 1, 1)
+        let bikeY = spinePoints.isEmpty ? 0.0 : spinePoints[bikeSegIdx].y
+        bikeRoot.position.y = SCNFloat(bikeY + 0.06)
 
-        // Keep cyclist cleanly ABOVE bottom HUD while letting uphill slopes soar visibly upward into the sky
+        // Keep entire cyclist + wheels at 34%–46% from top (100% ABOVE the bottom HUD)
+        // while letting uphill slopes soar visibly into the sky & alpine peaks!
         let riderPitch = atan(max(-0.18, min(0.32, smoothedGrade / 100.0 * elevExaggeration)))
-        let camHeight = bikeY + 3.05 - riderPitch * 1.1
-        let camPitch = -0.32 + riderPitch * 0.42
+        let camHeight = bikeY + 1.55 - riderPitch * 0.45
+        let camPitch = -0.24 + riderPitch * 0.18
         cameraNode.position = SCNVector3(0, SCNFloat(camHeight), 3.8)
         cameraNode.eulerAngles = SCNVector3(SCNFloat(camPitch), 0, 0)
 
