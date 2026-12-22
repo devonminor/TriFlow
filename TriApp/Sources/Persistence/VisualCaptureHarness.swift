@@ -123,7 +123,7 @@ enum VisualCaptureHarness {
             let prospect = RouteCourse.builtInCourses.first { $0.name.contains("Prospect Park") }
                 ?? RouteCourse.builtInCourses.first!
             store.rideEngine.prepareRide(
-                workout: StructuredWorkout.builtInWorkouts.first,
+                workout: StructuredWorkout.builtInLibrary.first,
                 route: prospect,
                 world: .liveMap3D
             )
@@ -133,7 +133,7 @@ enum VisualCaptureHarness {
             let alpine = RouteCourse.builtInCourses.first { $0.name.contains("Col du TriFlow") }
                 ?? RouteCourse.builtInCourses.first!
             store.rideEngine.startRide(
-                workout: StructuredWorkout.builtInWorkouts.first,
+                workout: StructuredWorkout.builtInLibrary.first,
                 route: alpine,
                 mode: .erg,
                 world: .virtual3D
