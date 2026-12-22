@@ -283,7 +283,22 @@ public struct RideSummaryStats: Codable, Equatable, Sendable {
         let powers = samples.map(\.powerWatts)
         let avgPower = Int((Double(powers.reduce(0, +)) / count).rounded())
         let maxPower = powers.max() ?? 0
-        let workKJ = Double(powers.reduce(0, +)) / 1000.0 // 1 Hz watts -> joules -> kJ
+        // Integrate actual elapsed-time deltas (watts × Δt) so mechanical work (kJ ≈ active kcal)
+        // stays exact at both 1 Hz and variable/downsampled intervals.
+        var totalJoules = 0.0
+        if samples.count == 1 {
+            totalJoules = Double(samples[0].powerWatts) * max(1.0, samples[0].elapsedSeconds)
+        } else {
+            for i in 1..<samples.count {
+                let dt = max(0.0, min(60.0, samples[i].elapsedSeconds - samples[i - 1].elapsedSeconds))
+                let segWatts = 0.5 * Double(samples[i - 1].powerWatts + samples[i].powerWatts)
+                totalJoules += segWatts * dt
+            }
+            if totalJoules <= 0 {
+                totalJoules = Double(powers.reduce(0, +))
+            }
+        }
+        let workKJ = totalJoules / 1000.0
 
         // Normalized Power: 30-second rolling average raised to 4th power
         let np = computeNormalizedPower(powers: powers)
