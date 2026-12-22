@@ -649,7 +649,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             root.addChildNode(deck)
 
             // Crisp shoulder lines
-            for side: Float in [-3.55, 3.55] {
+            for side: SCNFloat in [-3.55, 3.55] {
                 let lineGeo = SCNBox(width: 0.14, height: 0.02, length: CGFloat(roadSegmentLength + 0.35), chamferRadius: 0)
                 lineGeo.materials = [edgeMat]
                 let line = SCNNode(geometry: lineGeo)
