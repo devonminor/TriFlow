@@ -434,7 +434,7 @@ public final class HealthKitSyncService: ObservableObject {
             case .partlyCloudy: return ("Partly Cloudy", "cloud.sun.fill")
             case .mostlyCloudy, .cloudy: return ("Cloudy", "cloud.fill")
             case .foggy, .haze, .smoky: return ("Foggy", "cloud.fog.fill")
-            case .breezy, .windy: return ("Windy", "wind")
+            case .windy: return ("Windy", "wind")
             case .drizzle: return ("Drizzle", "cloud.drizzle.fill")
             case .heavyRain, .showers: return ("Rain", "cloud.rain.fill")
             case .thunderstorms: return ("Thunderstorms", "cloud.bolt.rain.fill")
