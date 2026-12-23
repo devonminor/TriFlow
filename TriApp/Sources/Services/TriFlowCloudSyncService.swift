@@ -359,7 +359,7 @@ public final class TriFlowCloudSyncService: ObservableObject {
                 isIndoor: isIndoor,
                 plannedDistanceMeters: distMeters,
                 intervalBlocks: intervalBlocks,
-                isSyncedToAppleFitness: isSyncedWatch
+                syncedToAppleFitnessAt: isSyncedWatch ? Date() : nil
             )
         }.sorted { $0.dayKey < $1.dayKey }
     }
