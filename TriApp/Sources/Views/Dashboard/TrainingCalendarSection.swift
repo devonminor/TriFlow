@@ -171,7 +171,8 @@ public struct TrainingCalendarCard: View {
 
         let cellBg: Color = {
             if let status {
-                return colorFromHex(status.reason.badgeHexColor).opacity(0.18)
+                let hex = status.primaryReason?.badgeHexColor ?? "#94A3B8"
+                return colorFromHex(hex).opacity(0.18)
             }
             if isToday {
                 return TriTheme.electricCyan.opacity(0.16)
@@ -181,7 +182,10 @@ public struct TrainingCalendarCard: View {
 
         let borderColor: Color = {
             if isToday { return TriTheme.electricCyan }
-            if let status { return colorFromHex(status.reason.badgeHexColor).opacity(0.55) }
+            if let status {
+                let hex = status.primaryReason?.badgeHexColor ?? "#94A3B8"
+                return colorFromHex(hex).opacity(0.55)
+            }
             if !planned.isEmpty { return Color.white.opacity(0.18) }
             return Color.clear
         }()
@@ -196,10 +200,31 @@ public struct TrainingCalendarCard: View {
                     .foregroundStyle(isToday ? TriTheme.electricCyan : .white)
 
                 if let status {
-                    Image(systemName: status.reason.systemImage)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(colorFromHex(status.reason.badgeHexColor))
+                    if status.reasons.isEmpty {
+                        Image(systemName: "text.bubble.fill")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(height: 10)
+                    } else if status.reasons.count == 1, let r = status.reasons.first {
+                        Image(systemName: r.systemImage)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(colorFromHex(r.badgeHexColor))
+                            .frame(height: 10)
+                    } else {
+                        HStack(spacing: 2) {
+                            ForEach(status.reasons.prefix(2)) { r in
+                                Image(systemName: r.systemImage)
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(colorFromHex(r.badgeHexColor))
+                            }
+                            if status.reasons.count > 2 {
+                                Text("+\(status.reasons.count - 2)")
+                                    .font(.system(size: 7, weight: .heavy))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                        }
                         .frame(height: 10)
+                    }
                 } else if !completed.isEmpty || !planned.isEmpty {
                     HStack(spacing: 2.5) {
                         ForEach(Array(completed.prefix(3).enumerated()), id: \.offset) { _, s in
@@ -252,7 +277,7 @@ public struct TrainingCalendarCard: View {
 }
 
 /// Day inspector sheet for ANY past or future date:
-/// - Mark day as Missed / Off with a reason (Vacation, Sick, Not Feeling It / Burnt Out, Rest Day, etc.) + note
+/// - Mark day as Missed / Off with one or more reasons (Vacation, Sick, Not Feeling It / Burnt Out, Rest Day, etc.) + custom reasoning
 /// - Schedule a new workout on this day or open the External AI Schedule Importer
 /// - View & tap completed activities or launch scheduled cycling workouts on the Wahoo KICKR CORE II
 public struct CalendarDayDetailSheet: View {
@@ -264,7 +289,7 @@ public struct CalendarDayDetailSheet: View {
     let onSelectCompletedSession: (MultiSportSession) -> Void
     let onOpenAISchedule: () -> Void
 
-    @State private var selectedReason: MissedDayReason? = nil
+    @State private var selectedReasons: [MissedDayReason] = []
     @State private var statusNote: String = ""
     @State private var showAddWorkoutSheet = false
 
@@ -283,6 +308,10 @@ public struct CalendarDayDetailSheet: View {
 
     private var dayScheduledWorkouts: [ScheduledWorkout] {
         store.scheduledWorkouts.filter { $0.dayKey == dayKey }
+    }
+
+    private var hasAnyDayStatus: Bool {
+        !selectedReasons.isEmpty || !statusNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public var body: some View {
@@ -315,8 +344,8 @@ public struct CalendarDayDetailSheet: View {
                         }
                     }
 
-                    // Missed / Off Day Reason Picker (Works for both Past and Future days!)
-                    TriGlassCard(accent: selectedReason.map { colorFromHex($0.badgeHexColor) }) {
+                    // Missed / Off Day Multi-Reason Picker + Always-Available Reasoning Field
+                    TriGlassCard(accent: selectedReasons.first.map { colorFromHex($0.badgeHexColor) }) {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
                                 Label(
@@ -325,35 +354,40 @@ public struct CalendarDayDetailSheet: View {
                                 )
                                 .font(.subheadline.bold())
                                 Spacer()
-                                if selectedReason != nil {
+                                if hasAnyDayStatus {
                                     Button("Clear") {
-                                        selectedReason = nil
+                                        selectedReasons = []
                                         statusNote = ""
-                                        store.setDayStatus(for: dayKey, reason: nil)
+                                        store.setDayStatus(for: dayKey, reasons: [], note: "")
                                     }
                                     .font(.caption.bold())
                                     .foregroundStyle(.secondary)
                                 }
                             }
 
+                            Text(selectedReasons.isEmpty
+                                 ? "Select all that apply (you can pick multiple reasons) and/or add your own reasoning below."
+                                 : "Selected: \(selectedReasons.map(\.shortLabel).joined(separator: " • "))")
+                                .font(.caption2)
+                                .foregroundStyle(selectedReasons.isEmpty ? Color.secondary : TriTheme.electricCyan)
+
                             let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
                             LazyVGrid(columns: cols, spacing: 8) {
                                 ForEach(MissedDayReason.allCases) { reason in
-                                    let isSelected = (selectedReason == reason)
+                                    let isSelected = selectedReasons.contains(reason)
                                     let tint = colorFromHex(reason.badgeHexColor)
                                     Button {
                                         withAnimation(.spring(response: 0.22)) {
-                                            if selectedReason == reason {
-                                                selectedReason = nil
-                                                store.setDayStatus(for: dayKey, reason: nil)
+                                            if let idx = selectedReasons.firstIndex(of: reason) {
+                                                selectedReasons.remove(at: idx)
                                             } else {
-                                                selectedReason = reason
-                                                store.setDayStatus(for: dayKey, reason: reason, note: statusNote)
+                                                selectedReasons.append(reason)
                                             }
+                                            store.setDayStatus(for: dayKey, reasons: selectedReasons, note: statusNote)
                                         }
                                     } label: {
                                         HStack(spacing: 6) {
-                                            Image(systemName: reason.systemImage)
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : reason.systemImage)
                                                 .font(.caption)
                                                 .foregroundStyle(isSelected ? .black : tint)
                                             Text(reason.displayName)
@@ -379,11 +413,16 @@ public struct CalendarDayDetailSheet: View {
                                 }
                             }
 
-                            if let activeReason = selectedReason {
-                                TextField("Optional note (e.g. flight to Denver, sore knee, low sleep)", text: $statusNote)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("REASONING / NOTES")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(.secondary)
+                                TextField("Add your reasoning (e.g., head cold + traveling for work, sore knee, low sleep)", text: $statusNote, axis: .vertical)
+                                    .lineLimit(2...4)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: statusNote) { _, newValue in
-                                        store.setDayStatus(for: dayKey, reason: activeReason, note: newValue)
+                                        store.setDayStatus(for: dayKey, reasons: selectedReasons, note: newValue)
                                     }
                                 Text("Saved to calendar & automatically included when you copy your External AI prompt.")
                                     .font(.caption2)
@@ -491,7 +530,7 @@ public struct CalendarDayDetailSheet: View {
             }
             .onAppear {
                 if let existing = store.calendarDayStatuses[dayKey] {
-                    selectedReason = existing.reason
+                    selectedReasons = existing.reasons
                     statusNote = existing.note
                 }
             }

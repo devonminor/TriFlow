@@ -342,11 +342,16 @@ final class TriCoreTests: XCTestCase {
         // RFC 7636 S256 test vector
         XCTAssertEqual(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
 
+        XCTAssertEqual(CuratedAudioPick.officialRunnaSpotifyUserID, "p8u4bg39u8ew4b58wtkpj73f8")
         let runna = CuratedAudioPick.curatedLibrary.filter { $0.category == .runna }
         let cycling = CuratedAudioPick.curatedLibrary.filter { $0.category == .cycling }
-        XCTAssertEqual(runna.count, 6)
+        XCTAssertEqual(runna.count, 16)
         XCTAssertEqual(cycling.count, 8)
-        XCTAssertTrue(runna.contains { $0.title.contains("Runna Tempo") })
+        XCTAssertTrue(runna.allSatisfy { ($0.spotifyURI ?? "").hasPrefix("spotify:playlist:") })
+        XCTAssertTrue(runna.allSatisfy { $0.webURL != nil })
+        XCTAssertTrue(runna.contains { $0.title == "The Easy Run" && $0.spotifyURI == "spotify:playlist:4lwg1FaEJ0243HYjEnplvQ" })
+        XCTAssertTrue(runna.contains { $0.title == "The Speed Run" && $0.spotifyURI == "spotify:playlist:3KlYVgP0NQ8hED1LlgAb34" })
+        XCTAssertTrue(runna.contains { $0.title == "The Strength Session" && $0.spotifyURI == "spotify:playlist:1UhpLtfQmzq1qFBgZC0COk" })
         XCTAssertTrue(cycling.contains { $0.title.contains("Discovery") })
     }
 
@@ -378,25 +383,38 @@ final class TriCoreTests: XCTestCase {
         XCTAssertLessThan(runKcal, 950)
     }
 
-    // MARK: - Training Calendar, Missed Day Reasons & External AI Schedule Import Tests
+    // MARK: - Training Calendar, Multi-Reason Missed Days & External AI Schedule Import Tests
 
     func testExternalAISchedulePromptAndImport() throws {
         let settings = AthleteSettings(firstName: "Devon", lastName: "Minor", weightKg: 76.2, ftpWatts: 196, maxHeartRate: 189)
-        let vacation = CalendarDayStatus(dayKey: "2026-12-26", reason: .vacation, note: "Ski trip")
+        let multiReasonDay = CalendarDayStatus(
+            dayKey: "2026-12-26",
+            reasons: [.sick, .vacation, .travelWork],
+            note: "Head cold while traveling"
+        )
+        XCTAssertEqual(multiReasonDay.reasons.count, 3)
+        XCTAssertEqual(multiReasonDay.summaryLabel, "Sick + Vacation + Travel / Busy")
+
+        // Verify Codable round-trip preserves all reasons and reasoning note
+        let encoded = try JSONEncoder().encode(multiReasonDay)
+        let decoded = try JSONDecoder().decode(CalendarDayStatus.self, from: encoded)
+        XCTAssertEqual(decoded.reasons, [.sick, .vacation, .travelWork])
+        XCTAssertEqual(decoded.note, "Head cold while traveling")
+
         let refDate = CalendarDayKey.date(from: "2026-12-23")!
         let prompt = AIScheduleImporter.buildExternalAIPrompt(
             settings: settings,
             startDate: refDate,
             horizonDays: 14,
-            existingStatuses: [vacation],
+            existingStatuses: [multiReasonDay],
             goalNote: "Build Olympic Tri threshold"
         )
         XCTAssertTrue(prompt.contains("196 W"))
-        XCTAssertTrue(prompt.contains("2026-12-26: Vacation (Ski trip)"))
+        XCTAssertTrue(prompt.contains("2026-12-26: Sick + Vacation + Travel / Busy (Head cold while traveling)"))
         XCTAssertTrue(prompt.contains("Build Olympic Tri threshold"))
 
         let aiResponse = """
-        Here is your 2-week triathlon plan around your Dec 26 vacation!
+        Here is your 2-week triathlon plan around your Dec 26 off day!
         ```json
         {
           "source_ai": "Claude",
@@ -421,7 +439,7 @@ final class TriCoreTests: XCTestCase {
           "day_statuses": [
             {
               "date": "2026-12-27",
-              "reason": "rest_day",
+              "reasons": ["rest_day", "travel_work"],
               "note": "Post-travel recovery"
             }
           ]
@@ -434,7 +452,7 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(imported.workouts[0].discipline, .cycling)
         XCTAssertEqual(imported.workouts[0].targetPowerWatts, 176)
         XCTAssertEqual(imported.dayStatuses.count, 1)
-        XCTAssertEqual(imported.dayStatuses[0].reason, .restDay)
+        XCTAssertEqual(imported.dayStatuses[0].reasons, [.restDay, .travelWork])
 
         let structured = imported.workouts[0].toStructuredCyclingWorkout(ftpWatts: 196)
         XCTAssertEqual(structured.title, "Sweet Spot 2x15m")

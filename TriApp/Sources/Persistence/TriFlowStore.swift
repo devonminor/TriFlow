@@ -147,15 +147,16 @@ public final class TriFlowStore: ObservableObject {
 
     // MARK: - Training Calendar, Missed Day Reasons & External AI Scheduling
 
-    public func setDayStatus(for dayKey: String, reason: MissedDayReason?, note: String = "") {
-        if let reason {
+    public func setDayStatus(for dayKey: String, reasons: [MissedDayReason], note: String = "") {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if reasons.isEmpty && trimmedNote.isEmpty {
+            calendarDayStatuses.removeValue(forKey: dayKey)
+        } else {
             calendarDayStatuses[dayKey] = CalendarDayStatus(
                 dayKey: dayKey,
-                reason: reason,
-                note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+                reasons: reasons,
+                note: trimmedNote
             )
-        } else {
-            calendarDayStatuses.removeValue(forKey: dayKey)
         }
     }
 

@@ -342,13 +342,19 @@ public struct SpotifyControllerSheet: View {
     private func curatedSection(category: CuratedAudioPick.Category) -> some View {
         let picks = CuratedAudioPick.curatedLibrary.filter { $0.category == category }
         return VStack(alignment: .leading, spacing: 12) {
-            Text(category == .runna ? "RUNNA TRAINING MIXES" : "START-TO-FINISH CYCLING ALBUMS")
+            Text(category == .runna ? "OFFICIAL RUNNA PLAYLISTS" : "START-TO-FINISH CYCLING ALBUMS")
                 .font(.caption.bold())
                 .tracking(1.1)
                 .foregroundStyle(.secondary)
 
-            ForEach(picks) { pick in
-                curatedPickRow(pick)
+            if category == .runna && spotify.isConnected && !spotify.officialRunnaPlaylists.isEmpty {
+                ForEach(spotify.officialRunnaPlaylists) { item in
+                    spotifyMediaRow(item)
+                }
+            } else {
+                ForEach(picks) { pick in
+                    curatedPickRow(pick)
+                }
             }
         }
     }
@@ -400,6 +406,8 @@ public struct SpotifyControllerSheet: View {
                 Button {
                     if spotify.isConnected {
                         Task { await spotify.playCuratedPick(pick) }
+                    } else if let directURL = pick.webURL {
+                        openURL(directURL)
                     } else {
                         openSpotifySearchDeepLink(query: pick.searchQuery)
                     }

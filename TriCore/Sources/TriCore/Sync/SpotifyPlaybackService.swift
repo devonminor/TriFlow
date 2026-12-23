@@ -9,8 +9,11 @@ import AppKit
 #endif
 #endif
 
-/// Curated training soundtrack pick (Runna official session playlists & start-to-finish cycling albums).
+/// Curated training soundtrack pick (official Runna Spotify user playlists & start-to-finish cycling albums).
 public struct CuratedAudioPick: Identifiable, Hashable, Sendable {
+    /// Verified official Runna Spotify user ID (`https://open.spotify.com/user/p8u4bg39u8ew4b58wtkpj73f8`).
+    public static let officialRunnaSpotifyUserID = "p8u4bg39u8ew4b58wtkpj73f8"
+
     public enum Category: String, CaseIterable, Identifiable, Sendable {
         case runna = "Runna Mixes"
         case cycling = "Cycling Albums"
@@ -32,6 +35,8 @@ public struct CuratedAudioPick: Identifiable, Hashable, Sendable {
     public let bpmLabel: String
     public let description: String
     public let searchQuery: String
+    public let spotifyURI: String?
+    public let webURL: URL?
     public let accentHex: String
     public let symbolName: String
 
@@ -45,6 +50,8 @@ public struct CuratedAudioPick: Identifiable, Hashable, Sendable {
         bpmLabel: String,
         description: String,
         searchQuery: String,
+        spotifyURI: String? = nil,
+        webURL: URL? = nil,
         accentHex: String,
         symbolName: String
     ) {
@@ -57,91 +64,255 @@ public struct CuratedAudioPick: Identifiable, Hashable, Sendable {
         self.bpmLabel = bpmLabel
         self.description = description
         self.searchQuery = searchQuery
+        self.spotifyURI = spotifyURI
+        self.webURL = webURL
         self.accentHex = accentHex
         self.symbolName = symbolName
     }
 
-    /// Official Runna training playlists (Easy, Tempo, Intervals, Hills, Long, Race)
+    /// All 16 official public playlists owned strictly by the official Runna Spotify user (`p8u4bg39u8ew4b58wtkpj73f8`),
     /// plus 8 iconic front-to-back cycling albums tuned for indoor trainer sessions.
     public static let curatedLibrary: [CuratedAudioPick] = [
-        // MARK: Runna Official Session Mixes
+        // MARK: Official Runna Spotify User (p8u4bg39u8ew4b58wtkpj73f8) — Exact 16 Public Playlists
         CuratedAudioPick(
-            id: "runna-easy",
-            title: "Runna Easy Runs",
-            artistOrCreator: "Runna",
+            id: "runna-easy-run",
+            title: "The Easy Run",
+            artistOrCreator: "Runna (Official)",
             category: .runna,
             kind: .playlist,
             zoneTag: "Z2 Base",
-            bpmLabel: "155–165 BPM",
-            description: "Feel-good aerobic flow for relaxed Zone 2 spins and recovery runs.",
-            searchQuery: "Runna Easy Runs",
+            bpmLabel: "Official Runna",
+            description: "Official Runna playlist for relaxed Zone 2 aerobic runs and recovery spins.",
+            searchQuery: "The Easy Run Runna",
+            spotifyURI: "spotify:playlist:4lwg1FaEJ0243HYjEnplvQ",
+            webURL: URL(string: "https://open.spotify.com/playlist/4lwg1FaEJ0243HYjEnplvQ"),
             accentHex: "#34C759",
             symbolName: "figure.run"
         ),
         CuratedAudioPick(
-            id: "runna-tempo",
-            title: "Runna Tempo",
-            artistOrCreator: "Runna",
+            id: "runna-speed-run",
+            title: "The Speed Run",
+            artistOrCreator: "Runna (Official)",
             category: .runna,
             kind: .playlist,
-            zoneTag: "Z3–Z4 Tempo",
-            bpmLabel: "168–176 BPM",
-            description: "Locked-in driving beats built for sustained threshold & sweet-spot blocks.",
-            searchQuery: "Runna Tempo",
-            accentHex: "#00B4D8",
-            symbolName: "metronome.fill"
-        ),
-        CuratedAudioPick(
-            id: "runna-intervals",
-            title: "Runna Intervals",
-            artistOrCreator: "Runna",
-            category: .runna,
-            kind: .playlist,
-            zoneTag: "VO2 Max",
-            bpmLabel: "175–185 BPM",
-            description: "High-energy drops to push through hard ERG repeats and surges.",
-            searchQuery: "Runna Intervals",
+            zoneTag: "Tempo / Intervals",
+            bpmLabel: "Official Runna",
+            description: "High-energy Runna tracks for speed sessions, intervals, and threshold ERG blocks.",
+            searchQuery: "The Speed Run Runna",
+            spotifyURI: "spotify:playlist:3KlYVgP0NQ8hED1LlgAb34",
+            webURL: URL(string: "https://open.spotify.com/playlist/3KlYVgP0NQ8hED1LlgAb34"),
             accentHex: "#FF6B35",
             symbolName: "bolt.fill"
         ),
         CuratedAudioPick(
-            id: "runna-hills",
-            title: "Runna Hills",
-            artistOrCreator: "Runna",
-            category: .runna,
-            kind: .playlist,
-            zoneTag: "Climbs",
-            bpmLabel: "165–175 BPM",
-            description: "Gritty momentum tracks for steep climbs and out-of-the-saddle efforts.",
-            searchQuery: "Runna Hills",
-            accentHex: "#F59E0B",
-            symbolName: "mountain.2.fill"
-        ),
-        CuratedAudioPick(
-            id: "runna-long",
-            title: "Runna Long Runs",
-            artistOrCreator: "Runna",
+            id: "runna-long-run",
+            title: "The Long Run",
+            artistOrCreator: "Runna (Official)",
             category: .runna,
             kind: .playlist,
             zoneTag: "Endurance",
-            bpmLabel: "160–170 BPM",
-            description: "Steady long-form groove to keep cadence smooth on 60–120 min sessions.",
-            searchQuery: "Runna Long Runs",
+            bpmLabel: "Official Runna",
+            description: "Steady long-form Runna endurance playlist built to carry you through long sessions.",
+            searchQuery: "The Long Run Runna",
+            spotifyURI: "spotify:playlist:75VuUeDoJxY4MzEocqeSqR",
+            webURL: URL(string: "https://open.spotify.com/playlist/75VuUeDoJxY4MzEocqeSqR"),
             accentHex: "#3B82F6",
             symbolName: "road.lanes"
         ),
         CuratedAudioPick(
-            id: "runna-race",
-            title: "Runna Race",
-            artistOrCreator: "Runna",
+            id: "runna-strength-session",
+            title: "The Strength Session",
+            artistOrCreator: "Runna (Official)",
             category: .runna,
             kind: .playlist,
-            zoneTag: "Race Day",
-            bpmLabel: "175–185 BPM",
-            description: "Peak-hype race anthems for FTP tests, time trials, and PR attempts.",
-            searchQuery: "Runna Race",
+            zoneTag: "Strength",
+            bpmLabel: "Official Runna",
+            description: "Official Runna gym & lifting soundtrack for your 4×/week strength sessions.",
+            searchQuery: "The Strength Session Runna",
+            spotifyURI: "spotify:playlist:1UhpLtfQmzq1qFBgZC0COk",
+            webURL: URL(string: "https://open.spotify.com/playlist/1UhpLtfQmzq1qFBgZC0COk"),
+            accentHex: "#F59E0B",
+            symbolName: "dumbbell.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-final-mile",
+            title: "The Final Mile",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Kick / Finish",
+            bpmLabel: "Official Runna",
+            description: "All-out closing anthems for the final push, sprint finish, or last ERG interval.",
+            searchQuery: "The Final Mile Runna",
+            spotifyURI: "spotify:playlist:368XWvt3GUVursUFGq3LD8",
+            webURL: URL(string: "https://open.spotify.com/playlist/368XWvt3GUVursUFGq3LD8"),
             accentHex: "#EF4444",
             symbolName: "flag.checkered"
+        ),
+        CuratedAudioPick(
+            id: "runna-the-5k",
+            title: "The 5K",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "5K Pace",
+            bpmLabel: "Official Runna",
+            description: "Fast, punchy official Runna mix tuned for 5K race pace and VO2 efforts.",
+            searchQuery: "The 5K Runna",
+            spotifyURI: "spotify:playlist:1v3qWG6UUyckQrTFPymVj9",
+            webURL: URL(string: "https://open.spotify.com/playlist/1v3qWG6UUyckQrTFPymVj9"),
+            accentHex: "#EC4899",
+            symbolName: "flame.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-the-10k",
+            title: "The 10K",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "10K Pace",
+            bpmLabel: "Official Runna",
+            description: "Official Runna 10K rhythm playlist — great for Olympic triathlon run prep.",
+            searchQuery: "The 10K Runna",
+            spotifyURI: "spotify:playlist:60Ie3UFElHjO6SBc1MvMnE",
+            webURL: URL(string: "https://open.spotify.com/playlist/60Ie3UFElHjO6SBc1MvMnE"),
+            accentHex: "#00B4D8",
+            symbolName: "metronome.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-half-marathon",
+            title: "The Half Marathon",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "13.1 / 70.3",
+            bpmLabel: "Official Runna",
+            description: "Official Runna half-marathon build playlist — ideal for 70.3 endurance blocks.",
+            searchQuery: "The Half Marathon Runna",
+            spotifyURI: "spotify:playlist:1dhAgupHz7ejq2yqARoa40",
+            webURL: URL(string: "https://open.spotify.com/playlist/1dhAgupHz7ejq2yqARoa40"),
+            accentHex: "#8B5CF6",
+            symbolName: "figure.run.circle.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-26-2-miles",
+            title: "26.2 Miles",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Marathon",
+            bpmLabel: "Official Runna",
+            description: "Official Runna full-marathon playlist for deep aerobic miles and long rides.",
+            searchQuery: "26.2 Miles Runna",
+            spotifyURI: "spotify:playlist:00JbM6F4Z2EeYOe19lTelh",
+            webURL: URL(string: "https://open.spotify.com/playlist/00JbM6F4Z2EeYOe19lTelh"),
+            accentHex: "#06B6D4",
+            symbolName: "trophy.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-start-line",
+            title: "The Start Line",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Warm-Up",
+            bpmLabel: "Official Runna",
+            description: "Pre-race & warm-up hype playlist straight from the official Runna account.",
+            searchQuery: "The Start Line Runna",
+            spotifyURI: "spotify:playlist:2Wteiu1km65OjTU8xMtEuY",
+            webURL: URL(string: "https://open.spotify.com/playlist/2Wteiu1km65OjTU8xMtEuY"),
+            accentHex: "#10B981",
+            symbolName: "play.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-yoga-session",
+            title: "The Yoga Session",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Mobility",
+            bpmLabel: "Official Runna",
+            description: "Calm official Runna soundtrack for post-ride stretching, mobility, and recovery.",
+            searchQuery: "The Yoga Session Runna",
+            spotifyURI: "spotify:playlist:0UkWm0O4xjLPZ7VPXb54Wi",
+            webURL: URL(string: "https://open.spotify.com/playlist/0UkWm0O4xjLPZ7VPXb54Wi"),
+            accentHex: "#A78BFA",
+            symbolName: "figure.mind.and.body"
+        ),
+        CuratedAudioPick(
+            id: "runna-fall-in-love",
+            title: "Fall In Love With Running",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Feel-Good",
+            bpmLabel: "Official Runna",
+            description: "Uplifting official Runna mix for enjoyable base days and shakeout sessions.",
+            searchQuery: "Fall In Love With Running Runna",
+            spotifyURI: "spotify:playlist:6gXkklOmAvD1OgVOYOUmSt",
+            webURL: URL(string: "https://open.spotify.com/playlist/6gXkklOmAvD1OgVOYOUmSt"),
+            accentHex: "#F43F5E",
+            symbolName: "heart.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-new-to-running",
+            title: "New to Running Playlist",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Base Build",
+            bpmLabel: "Official Runna",
+            description: "Accessible, upbeat official Runna playlist for building steady consistency.",
+            searchQuery: "New to Running Playlist Runna",
+            spotifyURI: "spotify:playlist:6cTXvjCb5JRZ6whx6dPPo9",
+            webURL: URL(string: "https://open.spotify.com/playlist/6cTXvjCb5JRZ6whx6dPPo9"),
+            accentHex: "#22C55E",
+            symbolName: "sparkles"
+        ),
+        CuratedAudioPick(
+            id: "runna-return-to-running",
+            title: "Return to Running Playlist",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Comeback",
+            bpmLabel: "Official Runna",
+            description: "Official Runna comeback mix for easing back in after rest, illness, or travel.",
+            searchQuery: "Return to Running Playlist Runna",
+            spotifyURI: "spotify:playlist:58uT3UahspZuICNTU8tCZS",
+            webURL: URL(string: "https://open.spotify.com/playlist/58uT3UahspZuICNTU8tCZS"),
+            accentHex: "#14B8A6",
+            symbolName: "arrow.counterclockwise"
+        ),
+        CuratedAudioPick(
+            id: "runna-paris-marathon",
+            title: "Paris Marathon",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Race Special",
+            bpmLabel: "Official Runna",
+            description: "Official Runna Paris Marathon race-day playlist.",
+            searchQuery: "Paris Marathon Runna",
+            spotifyURI: "spotify:playlist:0ALA4vhbLZSiC9Q2IbLxce",
+            webURL: URL(string: "https://open.spotify.com/playlist/0ALA4vhbLZSiC9Q2IbLxce"),
+            accentHex: "#60A5FA",
+            symbolName: "globe.europe.africa.fill"
+        ),
+        CuratedAudioPick(
+            id: "runna-manchester-marathon",
+            title: "Manchester Marathon",
+            artistOrCreator: "Runna (Official)",
+            category: .runna,
+            kind: .playlist,
+            zoneTag: "Race Special",
+            bpmLabel: "Official Runna",
+            description: "Official Runna Manchester Marathon race-day playlist.",
+            searchQuery: "Manchester Marathon Runna",
+            spotifyURI: "spotify:playlist:3s5tcDDUByzs8NBJVZy3rV",
+            webURL: URL(string: "https://open.spotify.com/playlist/3s5tcDDUByzs8NBJVZy3rV"),
+            accentHex: "#F97316",
+            symbolName: "flag.fill"
         ),
 
         // MARK: Curated Start-to-Finish Cycling Albums
@@ -408,6 +579,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
     @Published public var playback: SpotifyPlaybackState = SpotifyPlaybackState()
     @Published public var savedAlbums: [SpotifyMediaItem] = []
     @Published public var userPlaylists: [SpotifyMediaItem] = []
+    @Published public var officialRunnaPlaylists: [SpotifyMediaItem] = []
     @Published public var searchResults: [SpotifyMediaItem] = []
     @Published public var devices: [SpotifyConnectDevice] = []
     @Published public var isLoadingLibrary: Bool = false
@@ -593,10 +765,15 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         }
     }
 
-    /// Resolves a curated Runna playlist or Cycling album via Spotify Search and starts playing it immediately.
+    /// Plays a curated official Runna playlist directly by its verified Spotify URI,
+    /// or resolves a Cycling album via Spotify Search and starts playing it immediately.
     public func playCuratedPick(_ pick: CuratedAudioPick) async {
         guard isConnected else {
             statusMessage = SpotifyError.notConnected.localizedDescription
+            return
+        }
+        if let directURI = pick.spotifyURI, !directURI.isEmpty {
+            await playContext(uri: directURI, title: pick.title)
             return
         }
         do {
@@ -713,11 +890,15 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
 
         async let albumsTask: [SpotifyMediaItem] = fetchSavedAlbums()
         async let playlistsTask: [SpotifyMediaItem] = fetchUserPlaylists()
+        async let runnaTask: [SpotifyMediaItem] = fetchOfficialRunnaPlaylists()
         await refreshDevices()
 
-        let (albums, playlists) = await (albumsTask, playlistsTask)
+        let (albums, playlists, runna) = await (albumsTask, playlistsTask, runnaTask)
         savedAlbums = albums
         userPlaylists = playlists
+        if !runna.isEmpty {
+            officialRunnaPlaylists = runna
+        }
     }
 
     public func search(query: String) async {
@@ -787,6 +968,44 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
                 let artURL = (imgs?.first?["url"] as? String).flatMap(URL.init(string:))
                 let count = (pl["tracks"] as? [String: Any])?["total"] as? Int
                 return SpotifyMediaItem(id: id, uri: uri, title: name, subtitle: owner, artworkURL: artURL, kind: .playlist, trackCount: count)
+            }
+        } catch {
+            return []
+        }
+    }
+
+    /// Fetches public playlists strictly owned by the official Runna Spotify account (`p8u4bg39u8ew4b58wtkpj73f8`).
+    private func fetchOfficialRunnaPlaylists() async -> [SpotifyMediaItem] {
+        do {
+            let token = try await validAccessToken()
+            let userID = CuratedAudioPick.officialRunnaSpotifyUserID
+            var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/users/\(userID)/playlists?limit=50")!)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = json["items"] as? [[String: Any]] else { return [] }
+
+            return items.compactMap { pl in
+                guard let id = pl["id"] as? String,
+                      let uri = pl["uri"] as? String,
+                      let name = pl["name"] as? String else { return nil }
+                let ownerDict = pl["owner"] as? [String: Any]
+                if let ownerID = ownerDict?["id"] as? String, ownerID != userID {
+                    return nil
+                }
+                let imgs = pl["images"] as? [[String: Any]]
+                let artURL = (imgs?.first?["url"] as? String).flatMap(URL.init(string:))
+                let count = (pl["tracks"] as? [String: Any])?["total"] as? Int
+                return SpotifyMediaItem(
+                    id: "runna-\(id)",
+                    uri: uri,
+                    title: name,
+                    subtitle: "Runna (Official)",
+                    artworkURL: artURL,
+                    kind: .playlist,
+                    trackCount: count
+                )
             }
         } catch {
             return []

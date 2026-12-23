@@ -119,8 +119,8 @@ enum VisualCaptureHarness {
         let plus5Key = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 5, to: now) ?? now)
 
         store.calendarDayStatuses = [
-            yesterdayKey: CalendarDayStatus(dayKey: yesterdayKey, reason: .restDay, note: "Active recovery & stretching"),
-            plus3Key: CalendarDayStatus(dayKey: plus3Key, reason: .vacation, note: "Holiday travel")
+            yesterdayKey: CalendarDayStatus(dayKey: yesterdayKey, reasons: [.restDay], note: "Active recovery & stretching"),
+            plus3Key: CalendarDayStatus(dayKey: plus3Key, reasons: [.vacation, .travelWork], note: "Holiday travel & packed work flights")
         ]
         store.scheduledWorkouts = [
             ScheduledWorkout(

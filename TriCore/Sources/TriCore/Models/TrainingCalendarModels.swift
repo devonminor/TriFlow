@@ -95,13 +95,27 @@ public enum MissedDayReason: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
-/// Stored status for a calendar day marked as missed / off (past or future).
+/// Stored status for a calendar day marked as missed / off (past or future),
+/// supporting multiple selected reasons (e.g., Sick + Vacation + Busy) and custom reasoning notes.
 public struct CalendarDayStatus: Identifiable, Codable, Equatable, Sendable {
     public var id: String { dayKey }
     public var dayKey: String
-    public var reason: MissedDayReason
+    public var reasons: [MissedDayReason]
     public var note: String
     public var updatedAt: Date
+
+    public init(
+        dayKey: String,
+        reasons: [MissedDayReason],
+        note: String = "",
+        updatedAt: Date = Date()
+    ) {
+        self.dayKey = dayKey
+        var seen = Set<MissedDayReason>()
+        self.reasons = reasons.filter { seen.insert($0).inserted }
+        self.note = note
+        self.updatedAt = updatedAt
+    }
 
     public init(
         dayKey: String,
@@ -109,14 +123,59 @@ public struct CalendarDayStatus: Identifiable, Codable, Equatable, Sendable {
         note: String = "",
         updatedAt: Date = Date()
     ) {
-        self.dayKey = dayKey
-        self.reason = reason
-        self.note = note
-        self.updatedAt = updatedAt
+        self.init(dayKey: dayKey, reasons: [reason], note: note, updatedAt: updatedAt)
+    }
+
+    public var primaryReason: MissedDayReason? {
+        reasons.first
+    }
+
+    /// Backwards-compatible accessor returning the first selected reason (or `.restDay` when only a custom note is provided).
+    public var reason: MissedDayReason {
+        reasons.first ?? .restDay
+    }
+
+    public var summaryLabel: String {
+        if reasons.isEmpty {
+            return note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Marked Day" : "Custom Note"
+        }
+        return reasons.map(\.displayName).joined(separator: " + ")
+    }
+
+    public var shortSummaryLabel: String {
+        if reasons.isEmpty { return "Note" }
+        return reasons.map(\.shortLabel).joined(separator: " • ")
     }
 
     public var date: Date {
         CalendarDayKey.date(from: dayKey) ?? updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case dayKey, reasons, reason, note, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.dayKey = try c.decode(String.self, forKey: .dayKey)
+        if let multi = try c.decodeIfPresent([MissedDayReason].self, forKey: .reasons) {
+            var seen = Set<MissedDayReason>()
+            self.reasons = multi.filter { seen.insert($0).inserted }
+        } else if let single = try c.decodeIfPresent(MissedDayReason.self, forKey: .reason) {
+            self.reasons = [single]
+        } else {
+            self.reasons = []
+        }
+        self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(dayKey, forKey: .dayKey)
+        try c.encode(reasons, forKey: .reasons)
+        try c.encode(note, forKey: .note)
+        try c.encode(updatedAt, forKey: .updatedAt)
     }
 }
 
@@ -250,7 +309,7 @@ public enum AIScheduleImporter {
         if !relevantStatuses.isEmpty {
             blockedLines = "\nAlready marked days off / constraints:\n" + relevantStatuses.map {
                 let extra = $0.note.isEmpty ? "" : " (\($0.note))"
-                return "- \($0.dayKey): \($0.reason.displayName)\(extra)"
+                return "- \($0.dayKey): \($0.summaryLabel)\(extra)"
             }.joined(separator: "\n") + "\n"
         }
 
@@ -405,10 +464,19 @@ public enum AIScheduleImporter {
                   let normalizedKey = normalizeDayKey(rawDate) else {
                 continue
             }
-            let rawReason = (item["reason"] as? String) ?? (item["status"] as? String) ?? "rest_day"
-            let reason = MissedDayReason.fromFlexibleString(rawReason) ?? .restDay
+            var parsedReasons: [MissedDayReason] = []
+            if let arr = item["reasons"] as? [String] {
+                parsedReasons = arr.compactMap { MissedDayReason.fromFlexibleString($0) }
+            } else if let rawReason = (item["reason"] as? String) ?? (item["status"] as? String) {
+                parsedReasons = rawReason
+                    .split(whereSeparator: { $0 == "," || $0 == "/" || $0 == "+" })
+                    .compactMap { MissedDayReason.fromFlexibleString(String($0)) }
+            }
             let note = (item["note"] as? String) ?? (item["notes"] as? String) ?? ""
-            statuses.append(CalendarDayStatus(dayKey: normalizedKey, reason: reason, note: note))
+            if parsedReasons.isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parsedReasons = [.restDay]
+            }
+            statuses.append(CalendarDayStatus(dayKey: normalizedKey, reasons: parsedReasons, note: note))
         }
 
         guard !workouts.isEmpty || !statuses.isEmpty else {
