@@ -470,7 +470,7 @@ public final class TriFlowLocalAPIServer: ObservableObject {
         let s = store.settings
         let t = s.weeklyTargets
         return [
-            "name": s.displayName,
+            "name": s.fullName,
             "ftp_watts": s.ftpWatts,
             "max_heart_rate_bpm": s.maxHeartRate,
             "weight_kg": round(s.weightKg * 10) / 10,
