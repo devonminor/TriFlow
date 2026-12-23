@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyB9cwZ6klbyBs1Kq3lCKP9swRBNTtHt1Z0",
+  "appId": "1:393294283768:web:1c3e3e419786e360560c0d",
+  "authDomain": "triflow-mcp-sync-2026.firebaseapp.com",
+  "messagingSenderId": "393294283768",
+  "projectId": "triflow-mcp-sync-2026",
+  "projectNumber": "393294283768",
+  "storageBucket": "triflow-mcp-sync-2026.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "triflow-db"
+}

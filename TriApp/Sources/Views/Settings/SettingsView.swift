@@ -303,15 +303,27 @@ public struct SettingsView: View {
             }
 
             Section {
+                NavigationLink {
+                    RemoteCloudMCPSettingsView(cloudSync: store.cloudSync)
+                } label: {
+                    HStack {
+                        Label("Remote Cloud MCP (iPhone & Mobile AI)", systemImage: "icloud.and.arrow.up.fill")
+                        Spacer()
+                        Text(store.cloudSync.isConfigured ? "Connected" : "Set Up")
+                            .font(.caption.bold())
+                            .foregroundStyle(store.cloudSync.isConfigured ? TriTheme.runEmerald : TriTheme.electricCyan)
+                    }
+                }
+
                 Toggle(isOn: $store.localAPIEnabled) {
-                    Label("Enable MCP & Local REST API", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label("Enable Local Mac MCP & REST API", systemImage: "point.3.connected.trianglepath.dotted")
                 }
 
                 NavigationLink {
                     MCPBridgeSettingsView(server: store.localAPIServer)
                 } label: {
                     HStack {
-                        Label("MCP & API Setup", systemImage: "terminal.fill")
+                        Label("Local MCP & API Setup", systemImage: "terminal.fill")
                         Spacer()
                         Text(store.localAPIServer.isRunning ? "Running :\(store.localAPIPort)" : "Stopped")
                             .font(.caption.bold())
@@ -320,9 +332,11 @@ public struct SettingsView: View {
                 }
 
                 NavigationLink {
-                    AIWriteHistoryView()
+                    AIWriteHistoryView(cloudSync: store.cloudSync)
                 } label: {
-                    let activeCount = store.aiWriteHistory.filter { !$0.isUndone }.count
+                    let localActive = store.aiWriteHistory.filter { !$0.isUndone }.count
+                    let remoteActive = store.cloudSync.remoteAIWrites.filter { !$0.isUndone }.count
+                    let activeCount = localActive + remoteActive
                     HStack {
                         Label("AI Write History & Undo", systemImage: "arrow.uturn.backward.circle.fill")
                         Spacer()
@@ -343,7 +357,7 @@ public struct SettingsView: View {
             } header: {
                 Text("AI Bridge (MCP & REST API)")
             } footer: {
-                Text("Connect Claude, Cursor, ChatGPT, or scripts directly to TriFlow (`POST /mcp` & `/api/v1/*`) to pull workouts/profile and write training plans. Every AI write can be undone in 1 tap above.")
+                Text("Use Remote Cloud MCP to connect Claude mobile & Antigravity mobile 24/7 (even when TriFlow is closed), or Local MCP on Mac. Every AI write can be undone in 1 tap above.")
             }
 
             Section("Triathlon Weekly Schedule") {
@@ -1305,21 +1319,137 @@ private struct MCPBridgeSettingsView: View {
     }
 }
 
+// MARK: - Remote Cloud MCP & Sync Settings (Claude Mobile / Antigravity Mobile)
+
+private struct RemoteCloudMCPSettingsView: View {
+    @EnvironmentObject private var store: TriFlowStore
+    @ObservedObject var cloudSync: TriFlowCloudSyncService
+    @Environment(\.openURL) private var openURL
+
+    @State private var showToken = false
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    Label("Status", systemImage: cloudSync.isConfigured ? "checkmark.circle.fill" : "icloud.slash")
+                        .foregroundStyle(cloudSync.isConfigured ? TriTheme.runEmerald : .secondary)
+                    Spacer()
+                    if cloudSync.isSyncing {
+                        ProgressView()
+                    } else {
+                        Text(cloudSync.isConfigured ? "Connected" : "Token Needed")
+                            .font(.caption.bold())
+                            .foregroundStyle(cloudSync.isConfigured ? TriTheme.runEmerald : .orange)
+                    }
+                }
+
+                if let syncedAt = cloudSync.lastSyncedAt {
+                    LabeledContent("Last Sync", value: syncedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                if let summary = cloudSync.lastSyncSummary {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(TriTheme.runEmerald)
+                }
+                if let err = cloudSync.lastError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                Toggle("Auto-Sync on App Open & Edits", isOn: $cloudSync.autoSyncEnabled)
+
+                if let portalURL = cloudSync.portalURL {
+                    Button {
+                        openURL(portalURL)
+                    } label: {
+                        Label("Open Remote MCP Portal (Get Token)", systemImage: "safari.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(TriTheme.electricCyan)
+                    }
+                }
+            } header: {
+                Text("Remote Cloud MCP")
+            } footer: {
+                Text("Sign in with Google on the Remote MCP Portal, tap 'Generate New MCP Link', and paste your personal token below so Claude mobile & Antigravity mobile stay synced with TriFlow 24/7.")
+            }
+
+            Section("Server & Personal Token") {
+                TextField("Remote MCP Base URL", text: $cloudSync.cloudBaseURL)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    #endif
+
+                if showToken {
+                    TextField("Personal Sync / MCP Token (tf_live_...)", text: $cloudSync.cloudAPIToken)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                } else {
+                    SecureField("Personal Sync / MCP Token (tf_live_...)", text: $cloudSync.cloudAPIToken)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                }
+
+                Button {
+                    showToken.toggle()
+                } label: {
+                    Label(showToken ? "Hide Token" : "Show Token", systemImage: showToken ? "eye.slash" : "eye")
+                }
+
+                Button {
+                    Task {
+                        await store.syncWithCloudMCP(forceLocalCalendar: false)
+                        if cloudSync.lastError == nil {
+                            store.showToast(cloudSync.lastSyncSummary ?? "Synced with Remote MCP")
+                        }
+                    }
+                } label: {
+                    Label("Sync Now (Pull AI Plans & Push Activities)", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(TriTheme.electricCyan)
+                }
+                .disabled(!cloudSync.isConfigured || cloudSync.isSyncing)
+
+                if cloudSync.isConfigured {
+                    Button {
+                        copySettingsClipboard(cloudSync.mobileMcpURLString)
+                        store.showToast("Copied Mobile MCP URL for Claude / Antigravity")
+                    } label: {
+                        Label("Copy Mobile MCP URL (Claude / Antigravity)", systemImage: "doc.on.doc")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Remote Cloud MCP")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
 // MARK: - AI Write Audit Log & 1-Tap Undo
 
 private struct AIWriteHistoryView: View {
     @EnvironmentObject private var store: TriFlowStore
+    @ObservedObject var cloudSync: TriFlowCloudSyncService
 
     var body: some View {
         Group {
-            if store.aiWriteHistory.isEmpty {
+            if store.aiWriteHistory.isEmpty && cloudSync.remoteAIWrites.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "arrow.uturn.backward.circle")
                         .font(.system(size: 44))
                         .foregroundStyle(TriTheme.electricCyan)
                     Text("No AI Writes Yet")
                         .font(.headline)
-                    Text("Whenever an AI writes to TriFlow via MCP, the Local REST API, a Deep Link, or External AI Paste, a full snapshot is saved here so you can undo it in 1 tap.")
+                    Text("Whenever an AI writes to TriFlow via Remote MCP, Local MCP, Deep Link, or External AI Paste, a full snapshot is saved here so you can undo it in 1 tap.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1329,61 +1459,120 @@ private struct AIWriteHistoryView: View {
                 .background(TriTheme.heroBackground)
             } else {
                 List {
-                    Section {
-                        ForEach(store.aiWriteHistory) { record in
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(alignment: .top, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 6) {
-                                            Text(record.source)
-                                                .font(.caption2.bold())
-                                                .padding(.horizontal, 7)
-                                                .padding(.vertical, 2)
-                                                .background(TriTheme.electricCyan.opacity(0.18), in: Capsule())
-                                                .foregroundStyle(TriTheme.electricCyan)
-                                            if record.isUndone {
-                                                Text("Undone")
+                    if !cloudSync.remoteAIWrites.isEmpty {
+                        Section {
+                            ForEach(cloudSync.remoteAIWrites) { record in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(record.source)
                                                     .font(.caption2.bold())
                                                     .padding(.horizontal, 7)
                                                     .padding(.vertical, 2)
-                                                    .background(Color.orange.opacity(0.20), in: Capsule())
-                                                    .foregroundStyle(.orange)
+                                                    .background(TriTheme.runEmerald.opacity(0.20), in: Capsule())
+                                                    .foregroundStyle(TriTheme.runEmerald)
+                                                if record.isUndone {
+                                                    Text("Undone")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 7)
+                                                        .padding(.vertical, 2)
+                                                        .background(Color.orange.opacity(0.20), in: Capsule())
+                                                        .foregroundStyle(.orange)
+                                                }
                                             }
+                                            Text(record.summary)
+                                                .font(.subheadline.bold())
+                                                .strikethrough(record.isUndone)
+                                            Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
                                         }
-                                        Text(record.summary)
-                                            .font(.subheadline.bold())
-                                            .strikethrough(record.isUndone)
-                                        Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 6)
-                                    if !record.isUndone {
-                                        Button {
-                                            withAnimation(.spring(response: 0.25)) {
-                                                _ = store.undoAIWrite(id: record.id)
+                                        Spacer(minLength: 6)
+                                        if !record.isUndone {
+                                            Button {
+                                                Task {
+                                                    let ok = await cloudSync.undoRemoteAIWrite(writeID: record.id, store: store)
+                                                    store.showToast(ok ? "Undid remote AI write & restored calendar" : (cloudSync.lastError ?? "Undo failed"))
+                                                }
+                                            } label: {
+                                                Label("Undo", systemImage: "arrow.uturn.backward")
+                                                    .font(.caption.bold())
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 7)
+                                                    .background(TriTheme.coralOrange, in: Capsule())
+                                                    .foregroundStyle(.black)
                                             }
-                                        } label: {
-                                            Label("Undo", systemImage: "arrow.uturn.backward")
-                                                .font(.caption.bold())
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 7)
-                                                .background(TriTheme.coralOrange, in: Capsule())
-                                                .foregroundStyle(.black)
+                                            .buttonStyle(.plain)
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
+                                .padding(.vertical, 4)
                             }
-                            .padding(.vertical, 4)
+                        } header: {
+                            Text("Remote Cloud MCP Writes")
                         }
-                    } footer: {
-                        Text("Tapping Undo restores your calendar workouts, races, and off-day markers to their exact state right before that AI write.")
                     }
 
-                    Section {
-                        Button("Clear Write History", role: .destructive) {
-                            store.clearAIWriteHistory()
+                    if !store.aiWriteHistory.isEmpty {
+                        Section {
+                            ForEach(store.aiWriteHistory) { record in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(record.source)
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background(TriTheme.electricCyan.opacity(0.18), in: Capsule())
+                                                    .foregroundStyle(TriTheme.electricCyan)
+                                                if record.isUndone {
+                                                    Text("Undone")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 7)
+                                                        .padding(.vertical, 2)
+                                                        .background(Color.orange.opacity(0.20), in: Capsule())
+                                                        .foregroundStyle(.orange)
+                                                }
+                                            }
+                                            Text(record.summary)
+                                                .font(.subheadline.bold())
+                                                .strikethrough(record.isUndone)
+                                            Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 6)
+                                        if !record.isUndone {
+                                            Button {
+                                                withAnimation(.spring(response: 0.25)) {
+                                                    _ = store.undoAIWrite(id: record.id)
+                                                }
+                                            } label: {
+                                                Label("Undo", systemImage: "arrow.uturn.backward")
+                                                    .font(.caption.bold())
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 7)
+                                                    .background(TriTheme.coralOrange, in: Capsule())
+                                                    .foregroundStyle(.black)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        } header: {
+                            Text("On-Device / Local MCP Writes")
+                        } footer: {
+                            Text("Tapping Undo restores your calendar workouts, races, and off-day markers to their exact state right before that AI write.")
+                        }
+
+                        Section {
+                            Button("Clear Local Write History", role: .destructive) {
+                                store.clearAIWriteHistory()
+                            }
                         }
                     }
                 }
@@ -1393,6 +1582,11 @@ private struct AIWriteHistoryView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .task {
+            if cloudSync.isConfigured {
+                await store.syncWithCloudMCP(forceLocalCalendar: false)
+            }
+        }
     }
 }
 

@@ -1,0 +1,20 @@
+{
+  "name": "triflow-cloud-mcp",
+  "version": "1.0.0",
+  "description": "TriFlow Remote MCP & Cloud Sync server for mobile AI assistants and iOS/macOS sync",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node --check server.js && node --check public/app.js",
+    "lint:rules": "eslint firestore.rules"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "eslint": "^9.0.0"
+  }
+}

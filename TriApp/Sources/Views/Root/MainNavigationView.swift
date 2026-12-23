@@ -4,6 +4,7 @@ import TriCore
 /// Adaptive multiplatform root navigation: TabView on iPhone, NavigationSplitView sidebar on Mac/iPad.
 public struct MainNavigationView: View {
     @EnvironmentObject private var store: TriFlowStore
+    @Environment(\.scenePhase) private var scenePhase
 
     public init() {}
 
@@ -63,6 +64,16 @@ public struct MainNavigationView: View {
         }
         .onOpenURL { url in
             store.handleIncomingURL(url)
+        }
+        .task {
+            if store.cloudSync.isConfigured && store.cloudSync.autoSyncEnabled {
+                await store.syncWithCloudMCP(forceLocalCalendar: false)
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active && store.cloudSync.isConfigured && store.cloudSync.autoSyncEnabled {
+                Task { await store.syncWithCloudMCP(forceLocalCalendar: false) }
+            }
         }
     }
 

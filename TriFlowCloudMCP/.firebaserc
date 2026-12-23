@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "triflow-mcp-sync-2026",
+    "production": "triflow-mcp-sync-2026"
+  }
+}

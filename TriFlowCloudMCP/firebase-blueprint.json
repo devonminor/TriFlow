@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "AthleteState": {
+      "title": "Athlete State",
+      "description": "Synced TriFlow athlete profile, recent completed activities, upcoming races, scheduled workouts, and marked day statuses.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the athlete who owns this state",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Athlete full name",
+          "maxLength": 120
+        },
+        "ftpWatts": {
+          "type": "number",
+          "description": "Cycling Functional Threshold Power in watts"
+        },
+        "maxHeartRate": {
+          "type": "number",
+          "description": "Maximum heart rate in bpm"
+        },
+        "weightKg": {
+          "type": "number",
+          "description": "Athlete weight in kilograms"
+        },
+        "heightCm": {
+          "type": "number",
+          "description": "Athlete height in centimeters"
+        },
+        "unitSystem": {
+          "type": "string",
+          "description": "imperial or metric",
+          "maxLength": 16
+        },
+        "weeklyTargets": {
+          "type": "object",
+          "description": "Weekly session targets across triathlon and recovery disciplines"
+        },
+        "recentActivities": {
+          "type": "array",
+          "description": "Recent completed workouts synced from Apple Health, Strava, and KICKR"
+        },
+        "scheduledWorkouts": {
+          "type": "array",
+          "description": "Upcoming and completed scheduled workouts on the training calendar"
+        },
+        "scheduledRaces": {
+          "type": "array",
+          "description": "Upcoming target races with priority, category, goal time, notes, and checklist"
+        },
+        "dayStatuses": {
+          "type": "array",
+          "description": "Calendar days marked with missed/off reasons and notes"
+        },
+        "revision": {
+          "type": "number",
+          "description": "Monotonically increasing sync revision counter"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of last update"
+        }
+      },
+      "required": ["ownerId", "displayName", "ftpWatts", "maxHeartRate", "weightKg", "heightCm", "unitSystem", "revision"]
+    },
+    "AIWriteAudit": {
+      "title": "AI Write Audit Record",
+      "description": "Server-managed immutable-owner log of every AI MCP/REST write with pre-write calendar snapshot for 1-tap Undo.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the athlete",
+          "maxLength": 128
+        },
+        "source": {
+          "type": "string",
+          "description": "AI source label such as Remote MCP or Claude",
+          "maxLength": 120
+        },
+        "action": {
+          "type": "string",
+          "description": "Action identifier such as schedule_workouts, schedule_race, set_day_status",
+          "maxLength": 64
+        },
+        "summary": {
+          "type": "string",
+          "description": "Human-readable description of the change",
+          "maxLength": 300
+        },
+        "isUndone": {
+          "type": "boolean",
+          "description": "Whether this write has already been reverted"
+        },
+        "beforeSnapshot": {
+          "type": "object",
+          "description": "Pre-write calendar snapshot used to restore state on Undo"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore timestamp when write occurred"
+        },
+        "undoneAt": {
+          "type": "string",
+          "description": "Optional Firestore timestamp when write was undone"
+        }
+      },
+      "required": ["ownerId", "source", "action", "summary", "isUndone", "beforeSnapshot", "createdAt"]
+    },
+    "MCPToken": {
+      "title": "Personal MCP Token",
+      "description": "Server-only SHA-256 hashed personal token linking remote MCP clients and TriFlow devices to an athlete UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the token owner",
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "description": "User-friendly token label",
+          "maxLength": 80
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Non-secret prefix for display",
+          "maxLength": 24
+        },
+        "revoked": {
+          "type": "boolean",
+          "description": "Whether the token has been revoked"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore timestamp when token was created"
+        },
+        "lastUsedAt": {
+          "type": "string",
+          "description": "Optional Firestore timestamp when token was last used"
+        }
+      },
+      "required": ["ownerId", "label", "prefix", "revoked", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/athlete_states/{uid}": {
+      "schema": "AthleteState",
+      "description": "Single owner-scoped TriFlow training state document per signed-in athlete"
+    },
+    "/ai_writes/{writeId}": {
+      "schema": "AIWriteAudit",
+      "description": "Server-written audit log of AI schedule/race/day-status mutations with 1-tap undo snapshots"
+    },
+    "/mcp_tokens/{tokenHash}": {
+      "schema": "MCPToken",
+      "description": "Server-only hashed personal API/MCP tokens"
+    }
+  }
+}

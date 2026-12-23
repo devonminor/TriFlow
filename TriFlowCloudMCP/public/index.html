@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TriFlow — Remote MCP &amp; Training Sync</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-dot">TF</div>
+        <div>
+          <h1>TriFlow Remote MCP</h1>
+          <p class="subtitle">Connect Claude mobile, Antigravity mobile &amp; TriFlow on iPhone/Mac</p>
+        </div>
+      </div>
+      <div id="authControls" class="auth-controls">
+        <button id="signInBtn" class="btn btn-primary">Sign in with Google</button>
+      </div>
+    </header>
+
+    <div id="authFallbackBanner" class="banner hidden" role="alert"></div>
+    <div id="toastBanner" class="toast hidden"></div>
+
+    <!-- Landing Overview (visible immediately before sign-in) -->
+    <section id="signedOutHero" class="card hero-card">
+      <div class="badge">24/7 REMOTE AI COACHING</div>
+      <h2>Talk to your TriFlow calendar from your iPhone — even when TriFlow is closed.</h2>
+      <p class="muted">
+        Generate your personal HTTPS MCP link to connect Claude mobile, Antigravity mobile, or desktop AI tools directly to your TriFlow profile, Apple Health / Strava workouts, target races, and Apple Watch plans — with 1-tap Undo on every AI change.
+      </p>
+      <div class="feature-grid">
+        <div class="mini-card">
+          <div class="mini-title">1. Sign In &amp; Generate Link</div>
+          <p class="muted">Sign in with your Google Account to create a private personal MCP URL &amp; sync key.</p>
+        </div>
+        <div class="mini-card">
+          <div class="mini-title">2. Paste Into TriFlow App</div>
+          <p class="muted">Enter your URL &amp; token once in TriFlow Settings so iPhone &amp; Mac sync automatically.</p>
+        </div>
+        <div class="mini-card">
+          <div class="mini-title">3. Add to Claude / Antigravity</div>
+          <p class="muted">Paste your personal HTTPS MCP URL into Claude mobile or Antigravity mobile to schedule workouts &amp; races anytime.</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button id="heroSignInBtn" class="btn btn-primary btn-lg">Sign in with Google to Set Up MCP</button>
+      </div>
+    </section>
+
+    <!-- Authenticated Dashboard -->
+    <main id="dashboard" class="dashboard hidden">
+      <!-- Personal MCP Connection Card -->
+      <section class="card accent-cyan">
+        <div class="card-header">
+          <div>
+            <div class="eyebrow">REMOTE MCP CONNECTION</div>
+            <h2>Personal MCP URL &amp; Sync Token</h2>
+          </div>
+          <button id="createTokenBtn" class="btn btn-primary">+ Generate New MCP Link</button>
+        </div>
+
+        <div class="token-create-row">
+          <input id="tokenLabelInput" type="text" maxlength="80" placeholder="Label (e.g., iPhone + Claude Mobile)" value="iPhone + Claude Mobile" />
+        </div>
+
+        <div id="newTokenBox" class="secret-box hidden">
+          <div class="secret-header">
+            <span class="pill pill-green">NEW LINK READY — COPY NOW</span>
+            <span class="muted small">For security, the full token is only shown once.</span>
+          </div>
+
+          <div class="copy-group">
+            <label>1. Mobile AI MCP URL (Paste into Claude mobile / Antigravity mobile)</label>
+            <div class="copy-row">
+              <code id="mobileMcpUrlCode"></code>
+              <button class="btn btn-secondary btn-sm" data-copy="mobileMcpUrlCode">Copy</button>
+            </div>
+          </div>
+
+          <div class="copy-group">
+            <label>2. TriFlow iPhone/Mac Sync URL (Paste into TriFlow Settings → Cloud Sync)</label>
+            <div class="copy-row">
+              <code id="syncBaseUrlCode"></code>
+              <button class="btn btn-secondary btn-sm" data-copy="syncBaseUrlCode">Copy</button>
+            </div>
+          </div>
+
+          <div class="copy-group">
+            <label>3. TriFlow Sync / Bearer Token (Paste into TriFlow Settings or Header-Auth MCP)</label>
+            <div class="copy-row">
+              <code id="rawTokenCode"></code>
+              <button class="btn btn-secondary btn-sm" data-copy="rawTokenCode">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sub-block">
+          <h3>Active Keys</h3>
+          <div id="tokenList" class="list-stack">
+            <p class="muted small">Loading active keys...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Athlete Snapshot -->
+      <section class="grid-two">
+        <div class="card">
+          <div class="eyebrow">SYNCED ATHLETE PROFILE</div>
+          <h2 id="athleteName">Waiting for first TriFlow sync...</h2>
+          <div id="profileMetrics" class="metrics-row"></div>
+          <p id="syncMeta" class="muted small"></p>
+        </div>
+
+        <div class="card accent-gold">
+          <div class="eyebrow">UPCOMING RACES</div>
+          <h2>Race Countdown</h2>
+          <div id="racesList" class="list-stack">
+            <p class="muted small">No races synced yet.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scheduled Workouts & AI Undo Log -->
+      <section class="grid-two">
+        <div class="card">
+          <div class="eyebrow">TRAINING CALENDAR</div>
+          <h2>Upcoming Scheduled Workouts</h2>
+          <div id="workoutsList" class="list-stack">
+            <p class="muted small">No scheduled workouts yet.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="eyebrow">SAFETY &amp; AUDIT LOG</div>
+              <h2>AI Write History &amp; 1-Tap Undo</h2>
+            </div>
+          </div>
+          <div id="aiWritesList" class="list-stack">
+            <p class="muted small">No AI writes recorded yet.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

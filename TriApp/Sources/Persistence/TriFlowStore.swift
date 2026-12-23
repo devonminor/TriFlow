@@ -37,27 +37,42 @@ public final class TriFlowStore: ObservableObject {
     public let watchBridge: WatchConnectivityBridge
     public let appleFitnessSync: AppleFitnessWorkoutSyncService
     public let localAPIServer: TriFlowLocalAPIServer
+    public let cloudSync: TriFlowCloudSyncService
+
+    private var isApplyingCloudCalendar = false
+    private var pendingCloudSyncTask: Task<Void, Never>?
 
     @Published public var pendingSummaryRide: RideRecord?
     @Published public var showSpotifySheet: Bool = false
     @Published public var selectedTab: AppSection = .dashboard
     @Published public var globalToast: String?
-    @Published public var healthWorkouts: [MultiSportSession] = []
+    @Published public var healthWorkouts: [MultiSportSession] = [] {
+        didSet { scheduleCloudSync(forceLocalCalendar: false) }
+    }
     @Published public var manualSessions: [MultiSportSession] = []
 
     /// Past & future calendar day statuses (Vacation, Sick, Not Feeling It / Burnt Out, Rest Day, etc.), keyed by YYYY-MM-DD.
     @Published public var calendarDayStatuses: [String: CalendarDayStatus] = [:] {
-        didSet { saveCalendarDayStatuses() }
+        didSet {
+            saveCalendarDayStatuses()
+            if !isApplyingCloudCalendar { scheduleCloudSync(forceLocalCalendar: true) }
+        }
     }
 
     /// Future (and current) scheduled workouts created manually or imported from an external AI coach.
     @Published public var scheduledWorkouts: [ScheduledWorkout] = [] {
-        didSet { saveScheduledWorkouts() }
+        didSet {
+            saveScheduledWorkouts()
+            if !isApplyingCloudCalendar { scheduleCloudSync(forceLocalCalendar: true) }
+        }
     }
 
     /// Scheduled target races (e.g., April 25, 2027) shown on the calendar, countdowns, and External AI prompt.
     @Published public var scheduledRaces: [ScheduledRace] = [] {
-        didSet { saveScheduledRaces() }
+        didSet {
+            saveScheduledRaces()
+            if !isApplyingCloudCalendar { scheduleCloudSync(forceLocalCalendar: true) }
+        }
     }
 
     /// Audit log of all external AI / MCP / REST API / Deep-Link writes with 1-tap Undo in Settings.
@@ -128,6 +143,7 @@ public final class TriFlowStore: ObservableObject {
         self.watchBridge = WatchConnectivityBridge()
         self.appleFitnessSync = AppleFitnessWorkoutSyncService()
         self.localAPIServer = TriFlowLocalAPIServer()
+        self.cloudSync = TriFlowCloudSyncService()
 
         if let statusData = UserDefaults.standard.data(forKey: Self.dayStatusesKey),
            let decodedStatuses = try? JSONDecoder().decode([String: CalendarDayStatus].self, from: statusData) {
@@ -249,6 +265,35 @@ public final class TriFlowStore: ObservableObject {
     private static func generateAPIToken() -> String {
         let raw = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
         return "tf_\(raw.prefix(32))"
+    }
+
+    // MARK: - Remote Cloud MCP Sync
+
+    public func scheduleCloudSync(forceLocalCalendar: Bool) {
+        guard cloudSync.isConfigured && cloudSync.autoSyncEnabled else { return }
+        guard !ProcessInfo.processInfo.arguments.contains("--visual-capture") else { return }
+        pendingCloudSyncTask?.cancel()
+        pendingCloudSyncTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            await self.cloudSync.sync(store: self, forceLocalCalendar: forceLocalCalendar)
+        }
+    }
+
+    public func syncWithCloudMCP(forceLocalCalendar: Bool = false) async {
+        await cloudSync.sync(store: self, forceLocalCalendar: forceLocalCalendar)
+    }
+
+    public func applyCloudSyncedCalendar(
+        workouts: [ScheduledWorkout],
+        races: [ScheduledRace],
+        dayStatuses: [String: CalendarDayStatus]
+    ) {
+        isApplyingCloudCalendar = true
+        defer { isApplyingCloudCalendar = false }
+        self.scheduledWorkouts = workouts
+        self.scheduledRaces = races
+        self.calendarDayStatuses = dayStatuses
     }
 
     // MARK: - Training Calendar, Missed Day Reasons, Races & External AI Scheduling

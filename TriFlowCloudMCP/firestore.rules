@@ -1,0 +1,55 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection athlete_states (ID: {uid}) -> ownerId: string (required, immutable, == uid),
+//   displayName: string (<= 120), ftpWatts: number, maxHeartRate: number, weightKg: number,
+//   heightCm: number, unitSystem: string (<= 16), weeklyTargets: map, recentActivities: list,
+//   scheduledWorkouts: list, scheduledRaces: list, dayStatuses: list, revision: number, updatedAt: timestamp
+// - Collection ai_writes (ID: {writeId}) -> ownerId: string (required, immutable),
+//   source: string (<= 120), action: string (<= 64), summary: string (<= 300),
+//   isUndone: bool, beforeSnapshot: map, createdAt: timestamp, undoneAt: timestamp (optional)
+// - Collection mcp_tokens (ID: {tokenHash}) -> ownerId: string (required, immutable),
+//   label: string (<= 80), prefix: string (<= 24), revoked: bool, createdAt: timestamp, lastUsedAt: timestamp (optional)
+//
+// Access Matrix:
+// - athlete_states/{uid}: get: owner only (request.auth.uid == uid); list/create/update/delete: denied (server-managed via firebase-admin)
+// - ai_writes/{writeId}: get/list: owner only (resource.data.ownerId == request.auth.uid); create/update/delete: denied (server-managed audit log via firebase-admin)
+// - mcp_tokens/{tokenHash}: read/write: denied to all clients (strictly server-only via firebase-admin)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Owner-scoped live athlete state (read-only for authenticated owner; all writes go through authenticated backend Admin SDK)
+    match /athlete_states/{uid} {
+      allow get: if isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    // Owner-scoped AI write audit log (read-only for authenticated owner via where('ownerId', '==', uid); writes & undos go through authenticated backend Admin SDK)
+    match /ai_writes/{writeId} {
+      allow get, list: if isDocOwner();
+      allow create, update, delete: if false;
+    }
+
+    // Hashed personal MCP/sync API tokens (strictly server-only; never readable or writable from browser clients)
+    match /mcp_tokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
