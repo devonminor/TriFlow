@@ -350,6 +350,38 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         weightHistoryKg.sort { $0.date < $1.date }
     }
 
+    /// Merges historical & new Apple Health body mass samples into `weightHistoryKg` without duplicating existing entries.
+    /// Returns the number of newly added entries.
+    @discardableResult
+    public mutating func mergeAppleHealthWeights(_ samples: [MetricHistoryPoint]) -> Int {
+        guard !samples.isEmpty else { return 0 }
+
+        // If the only existing entry is a default placeholder created on initial setup with no real entries yet,
+        // keep user-entered points while avoiding a bogus duplicate at launch time.
+        var merged = weightHistoryKg
+        var existingIDs = Set(merged.map(\.id))
+        var added = 0
+
+        for sample in samples {
+            guard sample.value > 20 && sample.value < 350 else { continue }
+            if existingIDs.contains(sample.id) { continue }
+            let isDuplicateNearby = merged.contains { existing in
+                abs(existing.date.timeIntervalSince(sample.date)) < 300 && abs(existing.value - sample.value) < 0.15
+            }
+            if isDuplicateNearby { continue }
+            merged.append(sample)
+            existingIDs.insert(sample.id)
+            added += 1
+        }
+
+        merged.sort { $0.date < $1.date }
+        weightHistoryKg = merged
+        if let latest = merged.last {
+            weightKg = latest.value
+        }
+        return added
+    }
+
     public mutating func recordFTP(watts: Int, date: Date = Date()) {
         let clamped = max(60, min(600, watts))
         ftpWatts = clamped

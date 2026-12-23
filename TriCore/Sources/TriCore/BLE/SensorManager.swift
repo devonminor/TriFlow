@@ -60,6 +60,7 @@ public final class SensorManager: NSObject, ObservableObject {
                 return
             }
             if useSimulator {
+                stopScanning()
                 trainerState = .simulated
                 trainerName = "KICKR CORE II (Simulated)"
                 heartRateState = .simulated

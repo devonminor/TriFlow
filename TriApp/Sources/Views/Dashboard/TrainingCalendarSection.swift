@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import TriCore
 #if os(iOS)
 import UIKit
+import WorkoutKit
 #elseif os(macOS)
 import AppKit
 #endif
@@ -391,6 +392,10 @@ public struct CalendarDayDetailSheet: View {
     @State private var statusNote: String = ""
     @State private var showAddWorkoutSheet = false
     @State private var showAddRaceSheet = false
+    #if os(iOS)
+    @State private var previewWorkoutPlan: WorkoutPlan? = nil
+    @State private var showWorkoutPreview: Bool = false
+    #endif
 
     private var date: Date {
         CalendarDayKey.date(from: dayKey) ?? Date()
@@ -684,6 +689,10 @@ public struct CalendarDayDetailSheet: View {
             .navigationTitle("Day Planner")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .workoutPreview(
+                previewWorkoutPlan ?? WorkoutPlan(.custom(CustomWorkout(activity: .running, location: .outdoor, blocks: []))),
+                isPresented: $showWorkoutPreview
+            )
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -716,6 +725,8 @@ public struct CalendarDayDetailSheet: View {
 
     private func scheduledWorkoutCard(_ workout: ScheduledWorkout) -> some View {
         let accent = TriTheme.color(for: workout.discipline)
+        let units = store.settings.unitSystem
+
         return TriGlassCard(accent: workout.isCompleted ? TriTheme.runEmerald : accent) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
@@ -749,6 +760,13 @@ public struct CalendarDayDetailSheet: View {
                                 Text("• \(w)W ERG")
                                     .foregroundStyle(TriTheme.electricCyan)
                             }
+                            if let dist = workout.plannedDistanceMeters, dist >= 50 {
+                                if workout.discipline == .swimming {
+                                    Text("• \(units == .imperial ? "\(Int((dist * 1.09361).rounded())) yd" : "\(Int(dist.rounded())) m")")
+                                } else {
+                                    Text(String(format: "• %.1f %@", units.formatDistance(meters: dist), units.distanceSymbol))
+                                }
+                            }
                             if !workout.targetIntensityLabel.isEmpty {
                                 Text("• \(workout.targetIntensityLabel)")
                             }
@@ -759,13 +777,29 @@ public struct CalendarDayDetailSheet: View {
                     }
                 }
 
+                if let intervalsText = workout.intervalSummary(unitSystem: units) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.bullet.indent")
+                            .font(.caption2)
+                            .foregroundStyle(accent)
+                        Text(intervalsText)
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white.opacity(0.9))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                }
+
                 if !workout.notes.isEmpty {
                     Text(workout.notes)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     if workout.discipline == .cycling {
                         Button {
                             dismiss()
@@ -779,6 +813,41 @@ public struct CalendarDayDetailSheet: View {
                                 .foregroundStyle(.black)
                         }
                         .buttonStyle(.plain)
+                    } else if workout.supportsAppleFitnessWatchSync {
+                        Button {
+                            Task { await store.syncScheduledWorkoutToAppleFitness(workout) }
+                        } label: {
+                            Label(
+                                workout.isSyncedToAppleFitness ? "On Apple Watch" : "Send to Watch",
+                                systemImage: workout.isSyncedToAppleFitness ? "checkmark.circle.fill" : "applewatch.and.arrow.forward"
+                            )
+                            .font(.caption.bold())
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                workout.isSyncedToAppleFitness ? TriTheme.runEmerald.opacity(0.22) : accent,
+                                in: Capsule()
+                            )
+                            .foregroundStyle(workout.isSyncedToAppleFitness ? TriTheme.runEmerald : .black)
+                        }
+                        .buttonStyle(.plain)
+
+                        #if os(iOS)
+                        Button {
+                            if let plan = store.appleFitnessSync.buildWorkoutPlan(for: workout, unitSystem: units) {
+                                previewWorkoutPlan = plan
+                                showWorkoutPreview = true
+                            }
+                        } label: {
+                            Label("Preview", systemImage: "applewatch")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        #endif
                     }
 
                     Spacer()
@@ -797,7 +866,7 @@ public struct CalendarDayDetailSheet: View {
     }
 }
 
-/// Manual future workout scheduling form.
+/// Manual future workout scheduling form (with KICKR ERG targets for Cycling & Apple Watch WorkoutKit sync for Running/Swimming).
 public struct ScheduleWorkoutSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: TriFlowStore
@@ -808,12 +877,18 @@ public struct ScheduleWorkoutSheet: View {
     @State private var durationMinutes: Int = 45
     @State private var targetWatts: Int = 180
     @State private var includeTargetWatts: Bool = true
+    @State private var isIndoorRunOrSwim: Bool = false
+    @State private var includeDistance: Bool = false
+    @State private var distanceInput: Double = 4.0
+    @State private var syncToAppleWatch: Bool = true
     @State private var intensityLabel: String = "Z2 Endurance"
     @State private var notes: String = ""
 
     public init(initialDate: Date = Date()) {
         self._selectedDate = State(initialValue: initialDate)
     }
+
+    private var units: UnitSystem { store.settings.unitSystem }
 
     public var body: some View {
         NavigationStack {
@@ -823,6 +898,16 @@ public struct ScheduleWorkoutSheet: View {
                     Picker("Discipline", selection: $discipline) {
                         ForEach(TrainingDiscipline.allCases) { d in
                             Label(d.displayName, systemImage: d.systemImage).tag(d)
+                        }
+                    }
+                    .onChange(of: discipline) { _, newDisc in
+                        if newDisc == .swimming {
+                            isIndoorRunOrSwim = true
+                            includeDistance = true
+                            distanceInput = 1500
+                        } else if newDisc == .running {
+                            isIndoorRunOrSwim = false
+                            distanceInput = 4.0
                         }
                     }
                 }
@@ -837,6 +922,37 @@ public struct ScheduleWorkoutSheet: View {
                         if includeTargetWatts {
                             Stepper("ERG Target: \(targetWatts) W", value: $targetWatts, in: 60...500, step: 5)
                         }
+                    } else if discipline == .running || discipline == .swimming {
+                        Picker("Location", selection: $isIndoorRunOrSwim) {
+                            if discipline == .swimming {
+                                Text("Pool Swim (Indoor)").tag(true)
+                                Text("Open Water (Outdoor)").tag(false)
+                            } else {
+                                Text("Outdoor Run").tag(false)
+                                Text("Treadmill (Indoor)").tag(true)
+                            }
+                        }
+                        Toggle("Set Target Distance", isOn: $includeDistance)
+                        if includeDistance {
+                            if discipline == .swimming {
+                                Stepper(
+                                    "Distance: \(Int(distanceInput)) \(units == .imperial ? "yd" : "m")",
+                                    value: $distanceInput,
+                                    in: 200...6000,
+                                    step: 100
+                                )
+                            } else {
+                                Stepper(
+                                    String(format: "Distance: %.1f %@", distanceInput, units.distanceSymbol),
+                                    value: $distanceInput,
+                                    in: 0.5...30,
+                                    step: 0.5
+                                )
+                            }
+                        }
+                        #if os(iOS)
+                        Toggle("Send to Apple Watch Workout App", isOn: $syncToAppleWatch)
+                        #endif
                     }
 
                     TextField("Notes / intervals / cues", text: $notes, axis: .vertical)
@@ -856,6 +972,15 @@ public struct ScheduleWorkoutSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
+                        let distMeters: Double? = {
+                            guard includeDistance, distanceInput > 0 else { return nil }
+                            if discipline == .swimming {
+                                return units == .imperial ? distanceInput * 0.9144 : distanceInput
+                            } else if discipline == .running {
+                                return units == .imperial ? distanceInput * 1609.344 : distanceInput * 1000.0
+                            }
+                            return nil
+                        }()
                         let workout = ScheduledWorkout(
                             dayKey: CalendarDayKey.key(for: selectedDate),
                             discipline: discipline,
@@ -866,10 +991,22 @@ public struct ScheduleWorkoutSheet: View {
                             targetPowerWatts: (discipline == .cycling && includeTargetWatts) ? targetWatts : nil,
                             targetIntensityLabel: intensityLabel.trimmingCharacters(in: .whitespacesAndNewlines),
                             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-                            sourceAI: "Manual"
+                            sourceAI: "Manual",
+                            isIndoor: (discipline == .running || discipline == .swimming) ? isIndoorRunOrSwim : nil,
+                            plannedDistanceMeters: distMeters
                         )
                         store.addScheduledWorkout(workout)
+                        #if os(iOS)
+                        if workout.supportsAppleFitnessWatchSync && syncToAppleWatch {
+                            Task {
+                                await store.syncScheduledWorkoutToAppleFitness(workout)
+                            }
+                        } else {
+                            store.showToast("Scheduled \(workout.title)")
+                        }
+                        #else
                         store.showToast("Scheduled \(workout.title)")
+                        #endif
                         dismiss()
                     }
                     .bold()
@@ -967,6 +1104,8 @@ public struct ExternalAIScheduleSheet: View {
     @State private var parseError: String? = nil
     @State private var copiedBanner: Bool = false
     @State private var showFileImporter: Bool = false
+    @State private var autoSyncRunSwimToWatch: Bool = true
+    @State private var isSyncingToWatch: Bool = false
 
     private var generatedPrompt: String {
         AIScheduleImporter.buildExternalAIPrompt(
@@ -979,10 +1118,59 @@ public struct ExternalAIScheduleSheet: View {
         )
     }
 
+    private var unsyncedUpcomingRunSwim: [ScheduledWorkout] {
+        let todayKey = CalendarDayKey.key(for: Date())
+        return store.scheduledWorkouts.filter {
+            $0.dayKey >= todayKey && !$0.isCompleted && $0.supportsAppleFitnessWatchSync && !$0.isSyncedToAppleFitness
+        }
+    }
+
     public var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
+                    #if os(iOS)
+                    if !unsyncedUpcomingRunSwim.isEmpty {
+                        TriGlassCard(accent: TriTheme.runEmerald) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "applewatch.and.arrow.forward")
+                                    .font(.title3.bold())
+                                    .foregroundStyle(.black)
+                                    .frame(width: 40, height: 40)
+                                    .background(TriTheme.runEmerald, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Apple Fitness / Watch Sync")
+                                        .font(.subheadline.bold())
+                                    Text("\(unsyncedUpcomingRunSwim.count) upcoming run/swim workout\(unsyncedUpcomingRunSwim.count == 1 ? "" : "s") ready to send to your Apple Watch Workout app.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 4)
+                                Button {
+                                    isSyncingToWatch = true
+                                    Task {
+                                        defer { isSyncingToWatch = false }
+                                        await store.syncRunAndSwimWorkoutsToAppleFitness(unsyncedUpcomingRunSwim)
+                                    }
+                                } label: {
+                                    if isSyncingToWatch {
+                                        ProgressView().tint(.black)
+                                    } else {
+                                        Text("Sync All")
+                                            .font(.caption.bold())
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(TriTheme.runEmerald, in: Capsule())
+                                .foregroundStyle(.black)
+                                .buttonStyle(.plain)
+                                .disabled(isSyncingToWatch)
+                            }
+                        }
+                    }
+                    #endif
+
                     // Step 1: Copy personalized prompt for external AI
                     TriGlassCard(accent: TriTheme.electricCyan) {
                         VStack(alignment: .leading, spacing: 12) {
@@ -990,7 +1178,7 @@ public struct ExternalAIScheduleSheet: View {
                                 .font(.headline)
                                 .foregroundStyle(TriTheme.electricCyan)
 
-                            Text("Copies your FTP (\(store.settings.ftpWatts)W), weekly triathlon split, and any marked Vacation/Sick/Rest days into a ready-to-paste prompt for Claude, ChatGPT, or Gemini.")
+                            Text("Copies your FTP (\(store.settings.ftpWatts)W), weekly split, upcoming races, and marked off days into a ready-to-paste prompt for Claude, ChatGPT, or Gemini. Includes structured intervals for Apple Watch runs & pool swims.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
@@ -1001,7 +1189,7 @@ public struct ExternalAIScheduleSheet: View {
                             }
                             .pickerStyle(.segmented)
 
-                            TextField("Optional goal (e.g. Olympic Tri in 8 weeks, light legs Thu)", text: $goalNote)
+                            TextField("Optional goal (e.g. Olympic Tri prep, 5K speed block)", text: $goalNote)
                                 .textFieldStyle(.roundedBorder)
 
                             Button {
@@ -1078,6 +1266,7 @@ public struct ExternalAIScheduleSheet: View {
                             }
 
                             if let preview = parsedPreview {
+                                let runSwimCount = preview.workouts.filter(\.supportsAppleFitnessWatchSync).count
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("READY TO IMPORT (\(preview.workouts.count) WORKOUTS, \(preview.dayStatuses.count) OFF DAYS)")
                                         .font(.caption2.bold())
@@ -1097,6 +1286,11 @@ public struct ExternalAIScheduleSheet: View {
                                                 .font(.caption.bold())
                                                 .lineLimit(1)
                                             Spacer()
+                                            if w.supportsAppleFitnessWatchSync {
+                                                Image(systemName: "applewatch")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(TriTheme.runEmerald)
+                                            }
                                             Text("\(w.plannedDurationMinutes)m")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
@@ -1108,8 +1302,25 @@ public struct ExternalAIScheduleSheet: View {
                                             .foregroundStyle(.secondary)
                                     }
 
+                                    #if os(iOS)
+                                    if runSwimCount > 0 {
+                                        Toggle("Auto-send \(runSwimCount) Run/Swim workout\(runSwimCount == 1 ? "" : "s") to Apple Watch", isOn: $autoSyncRunSwimToWatch)
+                                            .font(.caption.bold())
+                                            .tint(TriTheme.runEmerald)
+                                            .padding(.top, 2)
+                                    }
+                                    #endif
+
                                     Button {
                                         store.importAISchedule(preview)
+                                        #if os(iOS)
+                                        if autoSyncRunSwimToWatch && runSwimCount > 0 {
+                                            let workoutsToSync = preview.workouts
+                                            Task {
+                                                await store.syncRunAndSwimWorkoutsToAppleFitness(workoutsToSync)
+                                            }
+                                        }
+                                        #endif
                                         dismiss()
                                     } label: {
                                         Label("Add Schedule to Calendar", systemImage: "calendar.badge.plus")
@@ -1126,13 +1337,13 @@ public struct ExternalAIScheduleSheet: View {
                         }
                     }
 
-                    // Deep-link tip for external AI automations / Shortcuts
+                    // Direct MCP / REST API & Undo tip
                     TriGlassCard {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label("Direct Deep-Link Support", systemImage: "link")
+                            Label("Direct MCP, REST API & 1-Tap Undo", systemImage: "point.3.connected.trianglepath.dotted")
                                 .font(.caption.bold())
                                 .foregroundStyle(.secondary)
-                            Text("External AI agents or Apple Shortcuts can also schedule directly into TriFlow using `triflow://schedule?data=<base64url-json>`.")
+                            Text("Enable TriFlow's built-in MCP & REST API server in Settings → AI Bridge so Claude, Cursor, or scripts can read your workouts and write plans directly — with 1-tap Undo in Settings.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -1142,7 +1353,7 @@ public struct ExternalAIScheduleSheet: View {
             }
             .background(TriTheme.heroBackground)
             .preferredColorScheme(.dark)
-            .navigationTitle("External AI Schedule")
+            .navigationTitle("Import & Sync Plan")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

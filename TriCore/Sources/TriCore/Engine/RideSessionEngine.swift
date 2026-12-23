@@ -111,8 +111,9 @@ public final class RideSessionEngine: ObservableObject {
 
         // Only enable simulated trainer in Debug/TestFlight builds when explicitly toggled ON in Settings.
         // Release builds NEVER simulate hardware.
-        if sensorManager.trainerState == .disconnected {
+        if sensorManager.trainerState != .connected {
             if BuildSimulationPolicy.isSimulationAllowedInThisBuild && settings.allowSimulatedTrainer {
+                sensorManager.stopScanning()
                 sensorManager.useSimulator = true
             } else {
                 sensorManager.useSimulator = false
@@ -305,11 +306,13 @@ public final class RideSessionEngine: ObservableObject {
 
     private func startLoop() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let newTimer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.tickOneSecond()
             }
         }
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
     }
 
     private func tickOneSecond() {

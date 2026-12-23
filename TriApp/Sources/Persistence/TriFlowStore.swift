@@ -10,6 +10,10 @@ public final class TriFlowStore: ObservableObject {
     private static let dayStatusesKey = "com.triflow.calendar_day_statuses_v1"
     private static let scheduledWorkoutsKey = "com.triflow.scheduled_workouts_v1"
     private static let scheduledRacesKey = "com.triflow.scheduled_races_v1"
+    private static let aiWriteHistoryKey = "com.triflow.ai_write_history_v1"
+    private static let localAPIEnabledKey = "com.triflow.local_api_enabled_v1"
+    private static let localAPIPortKey = "com.triflow.local_api_port_v1"
+    private static let localAPITokenKey = "com.triflow.local_api_token_v1"
 
     @Published public var settings: AthleteSettings {
         didSet {
@@ -19,6 +23,8 @@ public final class TriFlowStore: ObservableObject {
                 if sensorManager.useSimulator {
                     sensorManager.useSimulator = false
                 }
+            } else if settings.allowSimulatedTrainer && sensorManager.trainerState != .connected && !sensorManager.useSimulator {
+                sensorManager.useSimulator = true
             }
         }
     }
@@ -29,6 +35,8 @@ public final class TriFlowStore: ObservableObject {
     public let stravaService: StravaSyncService
     public let spotifyService: SpotifyPlaybackService
     public let watchBridge: WatchConnectivityBridge
+    public let appleFitnessSync: AppleFitnessWorkoutSyncService
+    public let localAPIServer: TriFlowLocalAPIServer
 
     @Published public var pendingSummaryRide: RideRecord?
     @Published public var showSpotifySheet: Bool = false
@@ -51,6 +59,35 @@ public final class TriFlowStore: ObservableObject {
     @Published public var scheduledRaces: [ScheduledRace] = [] {
         didSet { saveScheduledRaces() }
     }
+
+    /// Audit log of all external AI / MCP / REST API / Deep-Link writes with 1-tap Undo in Settings.
+    @Published public var aiWriteHistory: [AIWriteRecord] = [] {
+        didSet { saveAIWriteHistory() }
+    }
+
+    /// Toggle for the built-in loopback MCP & REST API server (`http://127.0.0.1:<port>/mcp`).
+    @Published public var localAPIEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(localAPIEnabled, forKey: Self.localAPIEnabledKey)
+            syncLocalAPIServerState()
+        }
+    }
+
+    @Published public var localAPIPort: Int = 8765 {
+        didSet {
+            let clamped = max(1024, min(65535, localAPIPort))
+            if clamped != localAPIPort {
+                localAPIPort = clamped
+                return
+            }
+            UserDefaults.standard.set(localAPIPort, forKey: Self.localAPIPortKey)
+            if localAPIEnabled {
+                syncLocalAPIServerState()
+            }
+        }
+    }
+
+    @Published public private(set) var localAPIToken: String = ""
 
     /// Used strictly by automated Simulator visual-capture runs to inspect detail sheets deterministically.
     @Published public var visualCaptureActivity: MultiSportSession?
@@ -89,6 +126,8 @@ public final class TriFlowStore: ObservableObject {
         self.stravaService = StravaSyncService()
         self.spotifyService = SpotifyPlaybackService()
         self.watchBridge = WatchConnectivityBridge()
+        self.appleFitnessSync = AppleFitnessWorkoutSyncService()
+        self.localAPIServer = TriFlowLocalAPIServer()
 
         if let statusData = UserDefaults.standard.data(forKey: Self.dayStatusesKey),
            let decodedStatuses = try? JSONDecoder().decode([String: CalendarDayStatus].self, from: statusData) {
@@ -102,9 +141,33 @@ public final class TriFlowStore: ObservableObject {
            let decodedRaces = try? JSONDecoder().decode([ScheduledRace].self, from: raceData) {
             self.scheduledRaces = decodedRaces
         }
+        if let historyData = UserDefaults.standard.data(forKey: Self.aiWriteHistoryKey),
+           let decodedHistory = try? JSONDecoder().decode([AIWriteRecord].self, from: historyData) {
+            self.aiWriteHistory = decodedHistory
+        }
+
+        let storedToken = UserDefaults.standard.string(forKey: Self.localAPITokenKey) ?? ""
+        if storedToken.isEmpty {
+            let fresh = Self.generateAPIToken()
+            self.localAPIToken = fresh
+            UserDefaults.standard.set(fresh, forKey: Self.localAPITokenKey)
+        } else {
+            self.localAPIToken = storedToken
+        }
+
+        let storedPort = UserDefaults.standard.integer(forKey: Self.localAPIPortKey)
+        if storedPort >= 1024 && storedPort <= 65535 {
+            self.localAPIPort = storedPort
+        }
+        let storedEnabled = UserDefaults.standard.bool(forKey: Self.localAPIEnabledKey)
+        self.localAPIEnabled = storedEnabled
 
         wireWatchConnectivity()
         VisualCaptureHarness.applyIfRequested(to: self)
+
+        if storedEnabled && !ProcessInfo.processInfo.arguments.contains("--visual-capture") {
+            syncLocalAPIServerState()
+        }
     }
 
     private func wireWatchConnectivity() {
@@ -159,6 +222,33 @@ public final class TriFlowStore: ObservableObject {
         if let data = try? JSONEncoder().encode(scheduledRaces) {
             UserDefaults.standard.set(data, forKey: Self.scheduledRacesKey)
         }
+    }
+
+    private func saveAIWriteHistory() {
+        if let data = try? JSONEncoder().encode(aiWriteHistory) {
+            UserDefaults.standard.set(data, forKey: Self.aiWriteHistoryKey)
+        }
+    }
+
+    private func syncLocalAPIServerState() {
+        if localAPIEnabled {
+            localAPIServer.start(port: UInt16(localAPIPort), token: localAPIToken, store: self)
+        } else {
+            localAPIServer.stop()
+        }
+    }
+
+    public func rotateLocalAPIToken() {
+        let fresh = Self.generateAPIToken()
+        localAPIToken = fresh
+        UserDefaults.standard.set(fresh, forKey: Self.localAPITokenKey)
+        localAPIServer.updateToken(fresh)
+        showToast("Generated new MCP & API bearer token")
+    }
+
+    private static func generateAPIToken() -> String {
+        let raw = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+        return "tf_\(raw.prefix(32))"
     }
 
     // MARK: - Training Calendar, Missed Day Reasons, Races & External AI Scheduling
@@ -216,8 +306,46 @@ public final class TriFlowStore: ObservableObject {
         showToast("Loaded \(workout.title) on KICKR")
     }
 
+    private func currentCalendarSnapshot() -> CalendarStateSnapshot {
+        CalendarStateSnapshot(
+            scheduledWorkouts: scheduledWorkouts,
+            calendarDayStatuses: calendarDayStatuses,
+            scheduledRaces: scheduledRaces
+        )
+    }
+
+    private func recordAIWrite(
+        source: String,
+        action: String,
+        summary: String,
+        before: CalendarStateSnapshot
+    ) -> AIWriteRecord {
+        let rec = AIWriteRecord(
+            source: source,
+            action: action,
+            summary: summary,
+            beforeSnapshot: before
+        )
+        aiWriteHistory.insert(rec, at: 0)
+        if aiWriteHistory.count > 40 {
+            aiWriteHistory = Array(aiWriteHistory.prefix(40))
+        }
+        return rec
+    }
+
     @discardableResult
     public func importAISchedule(_ result: AIScheduleImportResult) -> String {
+        let rec = importAIScheduleWithAudit(result, sourceChannel: "External AI Paste")
+        return rec.summary
+    }
+
+    @discardableResult
+    public func importAIScheduleWithAudit(
+        _ result: AIScheduleImportResult,
+        sourceChannel: String
+    ) -> AIWriteRecord {
+        let snapshot = currentCalendarSnapshot()
+
         for workout in result.workouts {
             scheduledWorkouts.append(workout)
         }
@@ -235,8 +363,162 @@ public final class TriFlowStore: ObservableObject {
             parts.append("\(result.dayStatuses.count) off-day\(result.dayStatuses.count == 1 ? "" : "s")")
         }
         let summary = "Imported \(parts.joined(separator: " & ")) from \(result.sourceLabel)"
+        let record = recordAIWrite(
+            source: "\(sourceChannel) • \(result.sourceLabel)",
+            action: "schedule_workouts",
+            summary: summary,
+            before: snapshot
+        )
         showToast(summary)
-        return summary
+        return record
+    }
+
+    @discardableResult
+    public func addScheduledRaceWithAudit(_ race: ScheduledRace, sourceChannel: String) -> AIWriteRecord {
+        let snapshot = currentCalendarSnapshot()
+        addScheduledRace(race)
+        let summary = "Scheduled race \"\(race.name)\" on \(race.dayKey)"
+        let record = recordAIWrite(
+            source: sourceChannel,
+            action: "schedule_race",
+            summary: summary,
+            before: snapshot
+        )
+        showToast(summary)
+        return record
+    }
+
+    @discardableResult
+    public func setDayStatusWithAudit(
+        for dayKey: String,
+        reasons: [MissedDayReason],
+        note: String,
+        sourceChannel: String
+    ) -> AIWriteRecord {
+        let snapshot = currentCalendarSnapshot()
+        setDayStatus(for: dayKey, reasons: reasons, note: note)
+        let summary: String
+        if reasons.isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            summary = "Cleared off-day marker on \(dayKey)"
+        } else {
+            let label = reasons.isEmpty ? "Custom Note" : reasons.map(\.shortLabel).joined(separator: " + ")
+            summary = "Marked \(dayKey) as \(label)"
+        }
+        let record = recordAIWrite(
+            source: sourceChannel,
+            action: "set_day_status",
+            summary: summary,
+            before: snapshot
+        )
+        showToast(summary)
+        return record
+    }
+
+    /// Reverts the calendar state back to the exact snapshot saved before an AI / MCP / API write.
+    @discardableResult
+    public func undoAIWrite(id: UUID) -> Bool {
+        guard let idx = aiWriteHistory.firstIndex(where: { $0.id == id && !$0.isUndone }) else {
+            return false
+        }
+        let snap = aiWriteHistory[idx].beforeSnapshot
+        scheduledWorkouts = snap.scheduledWorkouts
+        calendarDayStatuses = snap.calendarDayStatuses
+        scheduledRaces = snap.scheduledRaces
+        aiWriteHistory[idx].isUndone = true
+        aiWriteHistory[idx].undoneAt = Date()
+        showToast("Undid AI write: \(aiWriteHistory[idx].summary)")
+        return true
+    }
+
+    public func clearAIWriteHistory() {
+        aiWriteHistory.removeAll()
+        showToast("Cleared AI write history")
+    }
+
+    // MARK: - Apple Fitness / Apple Watch WorkoutKit Sync (Running & Swimming Plans)
+
+    @discardableResult
+    public func syncScheduledWorkoutToAppleFitness(_ workout: ScheduledWorkout) async -> Bool {
+        do {
+            let syncedAt = try await appleFitnessSync.syncWorkoutToAppleWatch(
+                workout,
+                unitSystem: settings.unitSystem
+            )
+            if let idx = scheduledWorkouts.firstIndex(where: { $0.id == workout.id }) {
+                scheduledWorkouts[idx].syncedToAppleFitnessAt = syncedAt
+            }
+            showToast("Sent \"\(workout.title)\" to Apple Watch Workout app")
+            return true
+        } catch {
+            showToast(error.localizedDescription)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func syncRunAndSwimWorkoutsToAppleFitness(_ workouts: [ScheduledWorkout]) async -> Int {
+        let eligible = workouts.filter { $0.supportsAppleFitnessWatchSync && !$0.isCompleted }
+        guard !eligible.isEmpty else { return 0 }
+        do {
+            let syncedMap = try await appleFitnessSync.syncMultipleToAppleWatch(
+                eligible,
+                unitSystem: settings.unitSystem
+            )
+            for (id, syncedAt) in syncedMap {
+                if let idx = scheduledWorkouts.firstIndex(where: { $0.id == id }) {
+                    scheduledWorkouts[idx].syncedToAppleFitnessAt = syncedAt
+                }
+            }
+            if !syncedMap.isEmpty {
+                showToast("Synced \(syncedMap.count) run/swim workout\(syncedMap.count == 1 ? "" : "s") to Apple Watch")
+            }
+            return syncedMap.count
+        } catch {
+            showToast(error.localizedDescription)
+            return 0
+        }
+    }
+
+    // MARK: - Apple Health 2-Way Weight History Sync
+
+    @discardableResult
+    public func syncWeightHistoryFromAppleHealth(silent: Bool = true) async -> Int {
+        guard healthKitService.isAvailableOnThisDevice else { return 0 }
+        do {
+            let samples = try await healthKitService.fetchAllBodyMassHistory()
+            var updated = settings
+            let added = updated.mergeAppleHealthWeights(samples)
+            if updated != settings {
+                settings = updated
+            }
+            if !silent {
+                if added > 0 {
+                    showToast("Synced \(added) weight entr\(added == 1 ? "y" : "ies") from Apple Health")
+                } else {
+                    showToast("Weight history is up to date (\(settings.weightHistoryKg.count) entries)")
+                }
+            }
+            return added
+        } catch {
+            if !silent {
+                showToast(error.localizedDescription)
+            }
+            return 0
+        }
+    }
+
+    public func recordAndSyncWeight(kilograms: Double, date: Date = Date()) async {
+        settings.recordWeight(kilograms: kilograms, date: date)
+        if healthKitService.isAvailableOnThisDevice {
+            do {
+                try await healthKitService.saveBodyWeight(kilograms: kilograms, date: date)
+                showToast("Saved weight & synced to Apple Health")
+                return
+            } catch {
+                // Keep local entry even if HealthKit write permission wasn't granted yet
+            }
+        }
+        showToast("Logged weight entry")
     }
 
     public func handleIncomingURL(_ url: URL) {
@@ -245,7 +527,7 @@ public final class TriFlowStore: ObservableObject {
             do {
                 let parsed = try AIScheduleImporter.parseDeepLink(url)
                 selectedTab = .dashboard
-                importAISchedule(parsed)
+                importAIScheduleWithAudit(parsed, sourceChannel: "Deep Link")
             } catch {
                 showToast(error.localizedDescription)
             }

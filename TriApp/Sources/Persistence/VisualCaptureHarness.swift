@@ -136,6 +136,51 @@ enum VisualCaptureHarness {
         store.scheduledWorkouts = [
             ScheduledWorkout(
                 dayKey: tomorrowKey,
+                discipline: .running,
+                title: "Threshold Cruise Intervals",
+                plannedDurationMinutes: 45,
+                targetIntensityLabel: "Z4 Threshold",
+                notes: "Syncs directly to Apple Watch Workout app",
+                sourceAI: "Claude",
+                isIndoor: false,
+                intervalBlocks: [
+                    PlannedIntervalBlock(iterations: 1, steps: [
+                        PlannedWorkoutStep(kind: .warmup, name: "Warm-up", goalType: .time, goalValue: 600, targetHRZone: 2)
+                    ]),
+                    PlannedIntervalBlock(iterations: 4, steps: [
+                        PlannedWorkoutStep(kind: .work, name: "Tempo", goalType: .time, goalValue: 300, targetHRZone: 4),
+                        PlannedWorkoutStep(kind: .recovery, name: "Jog", goalType: .time, goalValue: 120, targetHRZone: 2)
+                    ]),
+                    PlannedIntervalBlock(iterations: 1, steps: [
+                        PlannedWorkoutStep(kind: .cooldown, name: "Cool-down", goalType: .time, goalValue: 420, targetHRZone: 1)
+                    ])
+                ]
+            ),
+            ScheduledWorkout(
+                dayKey: tomorrowKey,
+                discipline: .swimming,
+                title: "Aerobic 100s Pool Set",
+                plannedDurationMinutes: 40,
+                targetIntensityLabel: "Z2–Z3 Pool",
+                notes: "25 yd pool — syncs to Apple Watch",
+                sourceAI: "Claude",
+                isIndoor: true,
+                plannedDistanceMeters: 1646,
+                intervalBlocks: [
+                    PlannedIntervalBlock(iterations: 1, steps: [
+                        PlannedWorkoutStep(kind: .warmup, name: "Easy Free", goalType: .distance, goalValue: 365.76)
+                    ]),
+                    PlannedIntervalBlock(iterations: 10, steps: [
+                        PlannedWorkoutStep(kind: .work, name: "Steady 100", goalType: .distance, goalValue: 91.44),
+                        PlannedWorkoutStep(kind: .recovery, name: "Rest", goalType: .time, goalValue: 20)
+                    ]),
+                    PlannedIntervalBlock(iterations: 1, steps: [
+                        PlannedWorkoutStep(kind: .cooldown, name: "Easy Pull", goalType: .distance, goalValue: 365.76)
+                    ])
+                ]
+            ),
+            ScheduledWorkout(
+                dayKey: plus5Key,
                 discipline: .cycling,
                 title: "Sweet Spot 2×15m",
                 plannedDurationMinutes: 50,
@@ -143,15 +188,18 @@ enum VisualCaptureHarness {
                 targetIntensityLabel: "Z3–Z4 Sweet Spot",
                 notes: "10m warmup, 2×15m @ 176W ERG, 5m spin",
                 sourceAI: "Claude"
-            ),
-            ScheduledWorkout(
-                dayKey: plus5Key,
-                discipline: .running,
-                title: "Aerobic Base 5 Mi",
-                plannedDurationMinutes: 42,
-                targetIntensityLabel: "Z2 Easy",
-                notes: "Keep HR in Z2 (< 136 bpm)",
-                sourceAI: "Claude"
+            )
+        ]
+        store.aiWriteHistory = [
+            AIWriteRecord(
+                source: "MCP • Claude",
+                action: "schedule_workouts",
+                summary: "Imported 3 workouts & 1 off-day from Claude",
+                beforeSnapshot: CalendarStateSnapshot(
+                    scheduledWorkouts: [],
+                    calendarDayStatuses: [:],
+                    scheduledRaces: store.scheduledRaces
+                )
             )
         ]
 

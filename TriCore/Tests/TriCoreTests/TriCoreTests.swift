@@ -519,6 +519,106 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(parsedSupport.workouts[0].discipline, .physicalTherapy)
         XCTAssertEqual(parsedSupport.workouts[1].discipline, .pilates)
     }
+
+    func testRunSwimIntervalParsingWeightMergeAndSpotifyVolumePolicy() throws {
+        let json = """
+        {
+          "source_ai": "Claude",
+          "workouts": [
+            {
+              "date": "2026-12-26",
+              "discipline": "running",
+              "title": "Threshold Cruise",
+              "duration_minutes": 45,
+              "indoor": false,
+              "intervals": {
+                "warmup": { "duration_minutes": 10, "hr_zone": 2 },
+                "blocks": [
+                  {
+                    "iterations": 4,
+                    "steps": [
+                      { "kind": "work", "name": "Tempo", "duration_minutes": 5, "hr_zone": 4 },
+                      { "kind": "recovery", "name": "Jog", "duration_minutes": 2, "hr_zone": 2 }
+                    ]
+                  }
+                ],
+                "cooldown": { "duration_minutes": 7 }
+              }
+            },
+            {
+              "date": "2026-12-27",
+              "discipline": "swimming",
+              "title": "Pool 100s",
+              "duration_minutes": 40,
+              "indoor": true,
+              "distance_yards": 1800,
+              "intervals": {
+                "warmup": { "distance_yards": 400 },
+                "blocks": [
+                  {
+                    "iterations": 10,
+                    "steps": [
+                      { "kind": "work", "distance_yards": 100 },
+                      { "kind": "recovery", "duration_seconds": 20 }
+                    ]
+                  }
+                ],
+                "cooldown": { "distance_yards": 400 }
+              }
+            }
+          ]
+        }
+        """
+        let imported = try AIScheduleImporter.parse(rawText: json)
+        XCTAssertEqual(imported.workouts.count, 2)
+
+        let run = imported.workouts[0]
+        XCTAssertTrue(run.supportsAppleFitnessWatchSync)
+        XCTAssertFalse(run.effectiveIsIndoor)
+        XCTAssertEqual(run.intervalBlocks?.count, 3)
+        XCTAssertNotNil(run.intervalSummary(unitSystem: .imperial))
+
+        let swim = imported.workouts[1]
+        XCTAssertTrue(swim.supportsAppleFitnessWatchSync)
+        XCTAssertTrue(swim.effectiveIsIndoor)
+        XCTAssertEqual(Int((swim.plannedDistanceMeters ?? 0).rounded()), 1646)
+        XCTAssertEqual(swim.intervalBlocks?.count, 3)
+        XCTAssertTrue(swim.intervalSummary(unitSystem: .imperial)?.contains("400 yd") == true)
+
+        // Apple Health historical weight merge deduplicates identical timestamps & updates latest weight
+        var athlete = AthleteSettings(weightKg: 78.0)
+        let d1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let d2 = Date(timeIntervalSince1970: 1_710_000_000)
+        let added1 = athlete.mergeAppleHealthWeights([
+            MetricHistoryPoint(date: d1, value: 80.5),
+            MetricHistoryPoint(date: d2, value: 76.2)
+        ])
+        XCTAssertEqual(added1, 2)
+        let added2 = athlete.mergeAppleHealthWeights([
+            MetricHistoryPoint(date: d1.addingTimeInterval(30), value: 80.5),
+            MetricHistoryPoint(date: d2, value: 76.2)
+        ])
+        XCTAssertEqual(added2, 0)
+
+        // Spotify remote volume API policy: false on iPhone/Smartphone, true on external Speaker/Computer
+        let iphonePlayback = SpotifyPlaybackState(activeDeviceID: "dev1", activeDeviceName: "iPhone", activeDeviceType: "Smartphone", activeDeviceSupportsVolume: true)
+        XCTAssertFalse(iphonePlayback.supportsRemoteVolumeAPI)
+        let speakerPlayback = SpotifyPlaybackState(activeDeviceID: "dev2", activeDeviceName: "Sonos", activeDeviceType: "Speaker", activeDeviceSupportsVolume: true)
+        XCTAssertTrue(speakerPlayback.supportsRemoteVolumeAPI)
+
+        // AIWriteRecord Codable round-trip
+        let rec = AIWriteRecord(
+            source: "MCP • Claude",
+            action: "schedule_workouts",
+            summary: "Scheduled 2 workouts",
+            beforeSnapshot: CalendarStateSnapshot(scheduledWorkouts: [], calendarDayStatuses: [:], scheduledRaces: [])
+        )
+        let encoded = try JSONEncoder().encode(rec)
+        let decoded = try JSONDecoder().decode(AIWriteRecord.self, from: encoded)
+        XCTAssertEqual(decoded.id, rec.id)
+        XCTAssertEqual(decoded.summary, "Scheduled 2 workouts")
+    }
 }
+
 
 

@@ -18,8 +18,6 @@ public struct TriathlonDashboardView: View {
     @Query(sort: \SavedRideEntity.startDate, order: .reverse) private var savedRides: [SavedRideEntity]
 
     @State private var selectedDisciplineFilter: TrainingDiscipline? = nil
-    @State private var quickLogDiscipline: TrainingDiscipline? = nil
-    @State private var showQuickLogPicker = false
     @State private var showAddRaceSheet = false
     @State private var showWeeklyBreakdown = false
     @State private var selectedActivity: MultiSportSession? = nil
@@ -141,34 +139,12 @@ public struct TriathlonDashboardView: View {
                 }
             }
         }
-        .sheet(isPresented: $showQuickLogPicker) {
-            QuickLogDisciplinePickerSheet(
-                enabledSupport: store.settings.weeklyTargets.enabledSupportDisciplines,
-                onSelectDiscipline: { discipline in
-                    showQuickLogPicker = false
-                    if discipline == .cycling {
-                        store.selectedTab = .ride
-                    } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            quickLogDiscipline = discipline
-                        }
-                    }
-                }
-            )
-            #if os(macOS)
-            .frame(minWidth: 420, minHeight: 480)
-            #endif
-        }
         .sheet(isPresented: $showAddRaceSheet) {
             ScheduleRaceSheet()
                 .environmentObject(store)
                 #if os(macOS)
                 .frame(minWidth: 440, minHeight: 520)
                 #endif
-        }
-        .sheet(item: $quickLogDiscipline) { discipline in
-            QuickLogSessionSheet(discipline: discipline)
-                .environmentObject(store)
         }
         .sheet(item: $selectedDayKey) { selection in
             let daySessions = allSessions.filter { CalendarDayKey.key(for: $0.startDate) == selection.id }
@@ -338,7 +314,8 @@ public struct TriathlonDashboardView: View {
                         Text(nextWorkout.title)
                             .font(.subheadline.bold())
                             .lineLimit(1)
-                        Text("\(nextWorkout.plannedDurationMinutes) min\(nextWorkout.targetPowerWatts.map { " • \($0)W ERG" } ?? "") • \(nextWorkout.sourceAI)")
+                        Text(nextWorkout.intervalSummary(unitSystem: units)
+                             ?? "\(nextWorkout.plannedDurationMinutes) min\(nextWorkout.targetPowerWatts.map { " • \($0)W ERG" } ?? "") • \(nextWorkout.sourceAI)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -353,6 +330,24 @@ public struct TriathlonDashboardView: View {
                         .padding(.vertical, 7)
                         .background(color, in: Capsule())
                         .foregroundStyle(.black)
+                        .buttonStyle(.plain)
+                    } else if nextWorkout.supportsAppleFitnessWatchSync {
+                        Button {
+                            Task { await store.syncScheduledWorkoutToAppleFitness(nextWorkout) }
+                        } label: {
+                            Label(
+                                nextWorkout.isSyncedToAppleFitness ? "On Watch" : "Watch",
+                                systemImage: nextWorkout.isSyncedToAppleFitness ? "checkmark.circle.fill" : "applewatch.and.arrow.forward"
+                            )
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(
+                                nextWorkout.isSyncedToAppleFitness ? TriTheme.runEmerald.opacity(0.22) : color,
+                                in: Capsule()
+                            )
+                            .foregroundStyle(nextWorkout.isSyncedToAppleFitness ? TriTheme.runEmerald : .black)
+                        }
                         .buttonStyle(.plain)
                     } else {
                         Button("View") {
@@ -370,14 +365,14 @@ public struct TriathlonDashboardView: View {
         }
     }
 
-    // MARK: - Primary 2-Button Action Row (+ Log Activity & Start Ride)
+    // MARK: - Primary 2-Button Action Row (Start Ride & Import/Sync Plan)
 
     private var quickActionRow: some View {
         HStack(spacing: 12) {
             Button {
-                showQuickLogPicker = true
+                store.selectedTab = .ride
             } label: {
-                Label("Log Activity", systemImage: "plus.circle.fill")
+                Label("Start Ride", systemImage: "bicycle")
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
@@ -387,10 +382,12 @@ public struct TriathlonDashboardView: View {
             .buttonStyle(.plain)
 
             Button {
-                store.selectedTab = .ride
+                showAIScheduleSheet = true
             } label: {
-                Label("Start Ride", systemImage: "bicycle")
+                Label("Import / Sync Plan", systemImage: "sparkles")
                     .font(.subheadline.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -558,13 +555,9 @@ public struct TriathlonDashboardView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Button("+ Log") { quickLogDiscipline = discipline }
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(color.opacity(0.22), in: Capsule())
-                        .foregroundStyle(color)
-                        .buttonStyle(.plain)
+                    Text("Health")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
                 }
             }
         }
@@ -627,14 +620,14 @@ public struct TriathlonDashboardView: View {
                             .background(color, in: Capsule())
                             .foregroundStyle(.black)
                             .buttonStyle(.plain)
+                    } else if discipline == .running || discipline == .swimming {
+                        Label("Watch", systemImage: "applewatch")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
                     } else {
-                        Button("+ Log") { quickLogDiscipline = discipline }
-                            .font(.caption.bold())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(color.opacity(0.22), in: Capsule())
-                            .foregroundStyle(color)
-                            .buttonStyle(.plain)
+                        Text("Apple Health")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     }
                 }
             }
@@ -820,135 +813,7 @@ public struct TriathlonDashboardView: View {
         if let workouts = try? await store.healthKitService.fetchRecentMultiSportWorkouts(days: 14) {
             store.healthWorkouts = workouts
         }
-    }
-}
-
-/// Quick-log sheet for Strength, Swim, or Run sessions with Apple Fitness Exertion Level (1–10) sync.
-private struct QuickLogSessionSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var store: TriFlowStore
-
-    let discipline: TrainingDiscipline
-    @State private var title: String = ""
-    @State private var durationMinutes: Int = 45
-    @State private var distanceInput: Double = 0
-    @State private var effortScore: Int = 6
-    @State private var notes: String = ""
-    @State private var syncToHealth: Bool = true
-    @State private var isSaving = false
-
-    private var units: UnitSystem { store.settings.unitSystem }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Session Details") {
-                    TextField("Title", text: $title)
-                    Stepper("Duration: \(durationMinutes) min", value: $durationMinutes, in: 5...300, step: 5)
-                    if discipline == .running || discipline == .walkingHiking {
-                        Stepper(
-                            String(format: "Distance: %.1f %@", distanceInput, units.distanceSymbol),
-                            value: $distanceInput,
-                            in: 0...30,
-                            step: 0.5
-                        )
-                    } else if discipline == .swimming {
-                        Stepper(
-                            "Distance: \(Int(distanceInput)) \(units == .imperial ? "yd" : "m")",
-                            value: $distanceInput,
-                            in: 0...6000,
-                            step: 100
-                        )
-                    }
-                    TextField("Notes (e.g., sets/reps, exercises, splits)", text: $notes, axis: .vertical)
-                        .lineLimit(2...4)
-                }
-
-                Section("Apple Fitness Exertion Level (1–10)") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Effort: \(effortScore) / 10")
-                            .font(.headline)
-                        Slider(
-                            value: Binding(
-                                get: { Double(effortScore) },
-                                set: { effortScore = Int($0.rounded()) }
-                            ),
-                            in: 1...10,
-                            step: 1
-                        )
-                    }
-                    if store.healthKitService.isAvailableOnThisDevice {
-                        Toggle("Save to Apple Health & Fitness", isOn: $syncToHealth)
-                    }
-                }
-            }
-            .navigationTitle("Log \(discipline.displayName)")
-            .onAppear {
-                title = "\(discipline.displayName) Session"
-                if discipline == .running { distanceInput = 4.0 }
-                if discipline == .walkingHiking { distanceInput = 2.5 }
-                if discipline == .swimming { distanceInput = 1500 }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Saving..." : "Save") {
-                        Task { await saveSession() }
-                    }
-                    .disabled(isSaving)
-                }
-            }
-        }
-    }
-
-    private func saveSession() async {
-        isSaving = true
-        defer { isSaving = false }
-
-        let distanceMeters: Double?
-        if (discipline == .running || discipline == .walkingHiking) && distanceInput > 0 {
-            distanceMeters = units == .imperial ? distanceInput * 1609.344 : distanceInput * 1000.0
-        } else if discipline == .swimming && distanceInput > 0 {
-            distanceMeters = units == .imperial ? distanceInput / 1.09361 : distanceInput
-        } else {
-            distanceMeters = nil
-        }
-
-        let durationSecs = Double(durationMinutes * 60)
-        let activeKcal = MultiSportSession.estimatedActiveCalories(
-            discipline: discipline,
-            durationSeconds: durationSecs,
-            weightKg: store.settings.weightKg,
-            effortScore: effortScore
-        )
-
-        let session = MultiSportSession(
-            discipline: discipline,
-            title: title.isEmpty ? "\(discipline.displayName) Session" : title,
-            startDate: Date().addingTimeInterval(-durationSecs),
-            durationSeconds: durationSecs,
-            distanceMeters: distanceMeters,
-            activeCalories: activeKcal,
-            effortScore: effortScore,
-            notes: notes,
-            source: "TriFlow"
-        )
-
-        store.manualSessions.insert(session, at: 0)
-
-        if syncToHealth && store.healthKitService.isAvailableOnThisDevice {
-            do {
-                _ = try await store.healthKitService.syncMultiSportSession(session, athleteWeightKg: store.settings.weightKg)
-                store.showToast("Saved \(discipline.displayName) (\(Int(activeKcal.rounded())) kcal, Effort \(effortScore)/10) to Apple Health")
-            } catch {
-                store.showToast("Saved locally (\(error.localizedDescription))")
-            }
-        } else {
-            store.showToast("Logged \(discipline.displayName) (\(Int(activeKcal.rounded())) kcal)")
-        }
-        dismiss()
+        await store.syncWeightHistoryFromAppleHealth(silent: true)
     }
 }
 
@@ -1498,114 +1363,3 @@ private struct MultiSportActivityDetailSheet: View {
     }
 }
 
-// MARK: - Quick Log Discipline Picker Sheet (Option D Command Center)
-
-private struct QuickLogDisciplinePickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let enabledSupport: [TrainingDiscipline]
-    let onSelectDiscipline: (TrainingDiscipline) -> Void
-
-    @State private var showAllSupport = false
-
-    private var displayedSupport: [TrainingDiscipline] {
-        if showAllSupport || enabledSupport.isEmpty {
-            return TrainingDiscipline.recoveryAndSupport
-        }
-        return enabledSupport
-    }
-
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
-
-    var body: some View {
-        NavigationStack {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("CORE TRIATHLON")
-                            .font(.caption.bold())
-                            .tracking(1.1)
-                            .foregroundStyle(.secondary)
-
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(TrainingDiscipline.coreTriathlon) { discipline in
-                                pickerTile(discipline)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("RECOVERY & SUPPORT")
-                                .font(.caption.bold())
-                                .tracking(1.1)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if !enabledSupport.isEmpty && enabledSupport.count < TrainingDiscipline.recoveryAndSupport.count {
-                                Button(showAllSupport ? "Show Enabled Only" : "Show All \(TrainingDiscipline.recoveryAndSupport.count)") {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        showAllSupport.toggle()
-                                    }
-                                }
-                                .font(.caption2.bold())
-                                .foregroundStyle(TriTheme.electricCyan)
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(displayedSupport) { discipline in
-                                pickerTile(discipline)
-                            }
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            .background(TriTheme.heroBackground)
-            .preferredColorScheme(.dark)
-            .navigationTitle("Log Activity")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func pickerTile(_ discipline: TrainingDiscipline) -> some View {
-        let color = TriTheme.color(for: discipline)
-        return Button {
-            onSelectDiscipline(discipline)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: discipline.systemImage)
-                    .font(.headline)
-                    .foregroundStyle(color)
-                    .frame(width: 36, height: 36)
-                    .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(discipline.displayName)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    Text(discipline == .cycling ? "Open Ride tab" : "Log session")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(color.opacity(0.32), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-}

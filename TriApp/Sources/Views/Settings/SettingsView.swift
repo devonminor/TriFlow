@@ -1,6 +1,11 @@
 import SwiftUI
 import Charts
 import TriCore
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// Settings view with read-only Athlete Profile overview (tapping opens dedicated edit & trend-graph views),
 /// Imperial/Metric units, language, Zwift Cog 24-speed virtual shifting, Apple HealthKit, and Strava OAuth2.
@@ -174,66 +179,171 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("Spotify Music Control (PKCE)") {
-                TextField("Spotify Client ID", text: $spotifyClientID)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    #endif
-                    .onChange(of: spotifyClientID) { _, newValue in
-                        store.spotifyService.saveClientID(newValue)
+            Section {
+                if store.spotifyService.isConnected {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.20))
+                                .frame(width: 40, height: 40)
+                            Image(systemName: "music.note")
+                                .font(.headline.bold())
+                                .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Spotify Connected")
+                                .font(.subheadline.bold())
+                            Text(store.spotifyService.connectedDisplayName ?? "Active Account")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("Active")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.20), in: Capsule())
+                            .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
                     }
+                    .padding(.vertical, 2)
 
-                Button {
-                    store.spotifyService.saveClientID(spotifyClientID)
-                    spotifyMessage = "Opening Spotify sign-in..."
-                    Task {
-                        do {
-                            try await store.spotifyService.authorize()
-                            spotifyMessage = "Connected as \(store.spotifyService.connectedDisplayName ?? "Spotify")"
-                        } catch {
-                            spotifyMessage = error.localizedDescription
+                    Button {
+                        store.showSpotifySheet = true
+                    } label: {
+                        HStack {
+                            Label("Open Spotify DJ", systemImage: "play.circle.fill")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                            Spacer()
+                            Text("Liked, Starred & Runna")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                } label: {
-                    Label(
-                        store.spotifyService.isConnected ? "Reconnect Spotify Account" : "Sign In & Connect Spotify",
-                        systemImage: "link.circle.fill"
-                    )
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
-                }
 
-                Button {
-                    store.showSpotifySheet = true
-                } label: {
-                    Label("Open Spotify DJ & Official Runna Playlists", systemImage: "music.note.list")
-                }
+                    DisclosureGroup("Connection & Client ID") {
+                        LabeledContent("Client ID") {
+                            TextField("Spotify Client ID", text: $spotifyClientID)
+                                .multilineTextAlignment(.trailing)
+                                .font(.caption.monospaced())
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                                .onChange(of: spotifyClientID) { _, newValue in
+                                    store.spotifyService.saveClientID(newValue)
+                                }
+                        }
 
-                if store.spotifyService.isConnected {
-                    Button("Disconnect Spotify", role: .destructive) {
-                        store.spotifyService.disconnect()
-                        spotifyMessage = "Disconnected from Spotify."
+                        Button {
+                            store.spotifyService.saveClientID(spotifyClientID)
+                            spotifyMessage = "Opening Spotify sign-in..."
+                            Task {
+                                do {
+                                    try await store.spotifyService.authorize()
+                                    spotifyMessage = "Connected as \(store.spotifyService.connectedDisplayName ?? "Spotify")"
+                                } catch {
+                                    spotifyMessage = error.localizedDescription
+                                }
+                            }
+                        } label: {
+                            Label("Reconnect Spotify Account", systemImage: "arrow.triangle.2.circlepath")
+                        }
+
+                        Button("Disconnect Spotify", role: .destructive) {
+                            store.spotifyService.disconnect()
+                            spotifyMessage = "Disconnected from Spotify."
+                        }
+                    }
+                } else {
+                    TextField("Spotify Client ID", text: $spotifyClientID)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                        .onChange(of: spotifyClientID) { _, newValue in
+                            store.spotifyService.saveClientID(newValue)
+                        }
+
+                    Button {
+                        store.spotifyService.saveClientID(spotifyClientID)
+                        spotifyMessage = "Opening Spotify sign-in..."
+                        Task {
+                            do {
+                                try await store.spotifyService.authorize()
+                                spotifyMessage = "Connected as \(store.spotifyService.connectedDisplayName ?? "Spotify")"
+                            } catch {
+                                spotifyMessage = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        Label("Sign In & Connect Spotify", systemImage: "link.circle.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                    }
+
+                    Button {
+                        store.showSpotifySheet = true
+                    } label: {
+                        Label("Browse Official Runna & Cycling Mixes", systemImage: "music.note.list")
                     }
                 }
 
-                if let name = store.spotifyService.connectedDisplayName, store.spotifyService.isConnected {
-                    Text("Connected Account: \(name)")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                } else if store.spotifyService.isConnected {
-                    Text("Connected to Spotify")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                }
                 if let spotifyMessage {
                     Text(spotifyMessage)
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                Text("In developer.spotify.com/dashboard: 1) Check 'Web API', 2) Add Redirect URI `triflow://spotify-callback`, 3) Add your Spotify account email under User Management, then tap 'Sign In & Connect Spotify' above.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Spotify DJ")
+            } footer: {
+                if !store.spotifyService.isConnected {
+                    Text("In developer.spotify.com/dashboard: 1) Check 'Web API', 2) Add Redirect URI `triflow://spotify-callback`, 3) Add your Spotify email under User Management.")
+                }
+            }
+
+            Section {
+                Toggle(isOn: $store.localAPIEnabled) {
+                    Label("Enable MCP & Local REST API", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+
+                NavigationLink {
+                    MCPBridgeSettingsView(server: store.localAPIServer)
+                } label: {
+                    HStack {
+                        Label("MCP & API Setup", systemImage: "terminal.fill")
+                        Spacer()
+                        Text(store.localAPIServer.isRunning ? "Running :\(store.localAPIPort)" : "Stopped")
+                            .font(.caption.bold())
+                            .foregroundStyle(store.localAPIServer.isRunning ? TriTheme.runEmerald : .secondary)
+                    }
+                }
+
+                NavigationLink {
+                    AIWriteHistoryView()
+                } label: {
+                    let activeCount = store.aiWriteHistory.filter { !$0.isUndone }.count
+                    HStack {
+                        Label("AI Write History & Undo", systemImage: "arrow.uturn.backward.circle.fill")
+                        Spacer()
+                        if activeCount > 0 {
+                            Text("\(activeCount) undoable")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(TriTheme.electricCyan.opacity(0.20), in: Capsule())
+                                .foregroundStyle(TriTheme.electricCyan)
+                        } else {
+                            Text("None")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("AI Bridge (MCP & REST API)")
+            } footer: {
+                Text("Connect Claude, Cursor, ChatGPT, or scripts directly to TriFlow (`POST /mcp` & `/api/v1/*`) to pull workouts/profile and write training plans. Every AI write can be undone in 1 tap above.")
             }
 
             Section("Triathlon Weekly Schedule") {
@@ -245,34 +355,40 @@ public struct SettingsView: View {
 
             Section {
                 ForEach(TrainingDiscipline.supportDisciplines) { discipline in
+                    let isEnabled = store.settings.weeklyTargets.isEnabled(discipline)
                     let enabledBinding = Binding<Bool>(
                         get: { store.settings.weeklyTargets.isEnabled(discipline) },
                         set: { store.settings.weeklyTargets.setEnabled($0, for: discipline) }
                     )
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle(isOn: enabledBinding) {
-                            Label(discipline.displayName, systemImage: discipline.systemImage)
-                        }
-                        if store.settings.weeklyTargets.isEnabled(discipline) {
-                            let targetVal = store.settings.weeklyTargets.target(for: discipline)
-                            Stepper(
-                                targetVal == 0 ? "Weekly Goal: Track Only" : "Weekly Goal: \(targetVal)× / wk",
-                                value: Binding<Int>(
-                                    get: { store.settings.weeklyTargets.target(for: discipline) },
-                                    set: { store.settings.weeklyTargets.setTarget($0, for: discipline) }
-                                ),
-                                in: 0...7
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
+                    Toggle(isOn: enabledBinding) {
+                        Label(discipline.displayName, systemImage: discipline.systemImage)
                     }
-                    .padding(.vertical, 2)
+
+                    if isEnabled {
+                        let targetVal = store.settings.weeklyTargets.target(for: discipline)
+                        Stepper(
+                            value: Binding<Int>(
+                                get: { store.settings.weeklyTargets.target(for: discipline) },
+                                set: { store.settings.weeklyTargets.setTarget($0, for: discipline) }
+                            ),
+                            in: 0...7
+                        ) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.turn.down.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Text(targetVal == 0 ? "Goal: Track Only" : "Goal: \(targetVal)× / wk")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.leading, 8)
+                    }
                 }
             } header: {
                 Text("Recovery & Support Disciplines")
             } footer: {
-                Text("Toggle which extra disciplines show on your Training tab and optional weekly targets (leave at 'Track Only' to log without adding to your weekly goal ring).")
+                Text("Toggle which extra disciplines appear in your Weekly Breakdown and AI prompts. Leave at 'Track Only' to track sessions synced from Apple Health without a weekly target.")
             }
 
             if BuildSimulationPolicy.isSimulationAllowedInThisBuild {
@@ -467,6 +583,27 @@ private struct EditAthleteProfileView: View {
 private struct WeightHistoryView: View {
     @EnvironmentObject private var store: TriFlowStore
     @State private var showingLogSheet = false
+    @State private var isSyncingHealth = false
+    @State private var selectedRange: WeightChartRange = .all
+
+    private enum WeightChartRange: String, CaseIterable, Identifiable {
+        case threeMonths = "3M"
+        case sixMonths = "6M"
+        case oneYear = "1Y"
+        case all = "All"
+
+        var id: String { rawValue }
+
+        var cutoffDate: Date? {
+            let cal = Calendar.current
+            switch self {
+            case .threeMonths: return cal.date(byAdding: .month, value: -3, to: Date())
+            case .sixMonths: return cal.date(byAdding: .month, value: -6, to: Date())
+            case .oneYear: return cal.date(byAdding: .year, value: -1, to: Date())
+            case .all: return nil
+            }
+        }
+    }
 
     private var units: UnitSystem { store.settings.unitSystem }
 
@@ -474,8 +611,14 @@ private struct WeightHistoryView: View {
         store.settings.weightHistoryKg.sorted { $0.date < $1.date }
     }
 
+    private var filteredHistory: [MetricHistoryPoint] {
+        guard let cutoff = selectedRange.cutoffDate else { return sortedHistory }
+        let subset = sortedHistory.filter { $0.date >= cutoff }
+        return subset.isEmpty ? sortedHistory : subset
+    }
+
     private var displayPoints: [(id: UUID, date: Date, displayValue: Double)] {
-        sortedHistory.map { ($0.id, $0.date, units.formatWeight(kilograms: $0.value)) }
+        filteredHistory.map { ($0.id, $0.date, units.formatWeight(kilograms: $0.value)) }
     }
 
     private var yDomain: ClosedRange<Double> {
@@ -514,11 +657,11 @@ private struct WeightHistoryView: View {
                                     .foregroundStyle(.secondary)
                             }
                             if let delta = weightChange {
-                                Text(String(format: "%+.1f %@ since first entry", delta, units.weightSymbol))
+                                Text(String(format: "%+.1f %@ over selected range", delta, units.weightSymbol))
                                     .font(.caption.bold())
                                     .foregroundStyle(delta <= 0 ? TriTheme.runEmerald : TriTheme.coralOrange)
                             } else {
-                                Text("Log entries over time to track your trend")
+                                Text("Synced automatically with Apple Health")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -538,7 +681,7 @@ private struct WeightHistoryView: View {
                     }
                 }
 
-                // Trend Chart
+                // Trend Chart with Timeframe Filter
                 TriGlassCard {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -549,6 +692,13 @@ private struct WeightHistoryView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+
+                        Picker("Range", selection: $selectedRange) {
+                            ForEach(WeightChartRange.allCases) { range in
+                                Text(range.rawValue).tag(range)
+                            }
+                        }
+                        .pickerStyle(.segmented)
 
                         Chart(displayPoints, id: \.id) { pt in
                             AreaMark(
@@ -572,26 +722,47 @@ private struct WeightHistoryView: View {
                             .foregroundStyle(TriTheme.runEmerald)
                             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
 
-                            PointMark(
-                                x: .value("Date", pt.date),
-                                y: .value("Weight", pt.displayValue)
-                            )
-                            .foregroundStyle(TriTheme.runEmerald)
-                            .symbolSize(46)
+                            if displayPoints.count <= 45 {
+                                PointMark(
+                                    x: .value("Date", pt.date),
+                                    y: .value("Weight", pt.displayValue)
+                                )
+                                .foregroundStyle(TriTheme.runEmerald)
+                                .symbolSize(displayPoints.count <= 15 ? 46 : 24)
+                            }
                         }
                         .chartYScale(domain: yDomain)
-                        .frame(height: 210)
+                        .frame(height: 220)
+
+                        if store.healthKitService.isAvailableOnThisDevice {
+                            HStack(spacing: 6) {
+                                Image(systemName: "heart.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(TriTheme.healthPink)
+                                Text("All historical & future weights sync 2-way with Apple Health.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
 
-                // History Entries
+                // History Entries (show latest 60 for snappy scrolling)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("HISTORY")
-                        .font(.caption.bold())
-                        .tracking(1.1)
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("HISTORY")
+                            .font(.caption.bold())
+                            .tracking(1.1)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if sortedHistory.count > 60 {
+                            Text("Showing latest 60 of \(sortedHistory.count)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
 
-                    ForEach(sortedHistory.reversed()) { entry in
+                    ForEach(sortedHistory.reversed().prefix(60)) { entry in
                         TriGlassCard {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -625,10 +796,35 @@ private struct WeightHistoryView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .toolbar {
+            if store.healthKitService.isAvailableOnThisDevice {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await syncFromHealth(silent: false) }
+                    } label: {
+                        if isSyncingHealth {
+                            ProgressView()
+                        } else {
+                            Label("Sync Apple Health", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .disabled(isSyncingHealth)
+                }
+            }
+        }
+        .task {
+            await syncFromHealth(silent: true)
+        }
         .sheet(isPresented: $showingLogSheet) {
             LogWeightSheet()
                 .environmentObject(store)
         }
+    }
+
+    private func syncFromHealth(silent: Bool) async {
+        isSyncingHealth = true
+        defer { isSyncingHealth = false }
+        await store.syncWeightHistoryFromAppleHealth(silent: silent)
     }
 
     private func deleteEntry(_ id: UUID) {
@@ -645,13 +841,14 @@ private struct LogWeightSheet: View {
 
     @State private var displayWeight: Double = 170.0
     @State private var entryDate: Date = Date()
+    @State private var isSaving = false
 
     private var units: UnitSystem { store.settings.unitSystem }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("New Weight Measurement") {
+                Section {
                     HStack {
                         Text("Weight (\(units.weightSymbol))")
                         Spacer()
@@ -672,6 +869,12 @@ private struct LogWeightSheet: View {
                         step: 0.5
                     )
                     DatePicker("Date", selection: $entryDate, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
+                } header: {
+                    Text("New Weight Measurement")
+                } footer: {
+                    if store.healthKitService.isAvailableOnThisDevice {
+                        Text("Saves directly to TriFlow and Apple Health so your weight history stays in sync everywhere.")
+                    }
                 }
             }
             .navigationTitle("Log Weight")
@@ -683,13 +886,18 @@ private struct LogWeightSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button(isSaving ? "Saving..." : "Save") {
+                        isSaving = true
                         let kg = units.toKilograms(displayWeight: displayWeight)
-                        store.settings.recordWeight(kilograms: kg, date: entryDate)
-                        store.showToast(String(format: "Logged %.1f %@", displayWeight, units.weightSymbol))
-                        dismiss()
+                        let dt = entryDate
+                        Task {
+                            await store.recordAndSyncWeight(kilograms: kg, date: dt)
+                            isSaving = false
+                            dismiss()
+                        }
                     }
                     .bold()
+                    .disabled(isSaving)
                 }
             }
             .onAppear {
@@ -959,3 +1167,241 @@ private struct LogFTPSheet: View {
         }
     }
 }
+
+// MARK: - Direct MCP & Local REST API Bridge Settings
+
+private struct MCPBridgeSettingsView: View {
+    @EnvironmentObject private var store: TriFlowStore
+    @ObservedObject var server: TriFlowLocalAPIServer
+    @State private var showToken = false
+
+    private var maskedToken: String {
+        let tok = store.localAPIToken
+        guard tok.count > 10 else { return tok }
+        return "\(tok.prefix(7))••••••••\(tok.suffix(4))"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Enable Local MCP & REST API Server", isOn: $store.localAPIEnabled)
+
+                HStack {
+                    Text("Server Status")
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(server.isRunning ? TriTheme.runEmerald : Color.gray)
+                            .frame(width: 8, height: 8)
+                        Text(server.isRunning ? "Listening on 127.0.0.1:\(server.activePort)" : "Stopped")
+                            .font(.caption.bold())
+                            .foregroundStyle(server.isRunning ? TriTheme.runEmerald : .secondary)
+                    }
+                }
+
+                Stepper("Local Port: \(store.localAPIPort)", value: $store.localAPIPort, in: 1024...65000, step: 1)
+
+                if let err = server.lastError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                if server.requestCount > 0 {
+                    LabeledContent("Requests Handled", value: "\(server.requestCount)")
+                }
+            } header: {
+                Text("Loopback Server")
+            } footer: {
+                Text("Binds strictly to localhost (127.0.0.1) and requires your Bearer token so external AI clients on your device can safely read & write TriFlow data.")
+            }
+
+            Section {
+                HStack {
+                    Text("MCP Endpoint")
+                    Spacer()
+                    Text(server.mcpEndpointURLString)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(TriTheme.electricCyan)
+                        .lineLimit(1)
+                }
+
+                HStack {
+                    Text("Bearer Token")
+                    Spacer()
+                    Text(showToken ? store.localAPIToken : maskedToken)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Button {
+                    showToken.toggle()
+                } label: {
+                    Label(showToken ? "Hide Token" : "Reveal Token", systemImage: showToken ? "eye.slash" : "eye")
+                }
+
+                Button {
+                    copySettingsClipboard(store.localAPIToken)
+                    store.showToast("Copied TriFlow API Bearer Token")
+                } label: {
+                    Label("Copy Bearer Token", systemImage: "doc.on.doc")
+                }
+
+                Button {
+                    copySettingsClipboard(server.mcpConfigSnippet(token: store.localAPIToken))
+                    store.showToast("Copied MCP Client JSON Config")
+                } label: {
+                    Label("Copy MCP Config JSON (Claude / Cursor)", systemImage: "curlybraces")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(TriTheme.electricCyan)
+                }
+
+                Button(role: .destructive) {
+                    store.rotateLocalAPIToken()
+                } label: {
+                    Label("Rotate Bearer Token", systemImage: "key.radiowaves.forward")
+                }
+            } header: {
+                Text("Authentication & Client Config")
+            }
+
+            Section("Available MCP Tools (POST /mcp)") {
+                endpointRow("get_athlete_profile", desc: "Pull FTP, weight, max HR, units & weekly split")
+                endpointRow("get_recent_activities", desc: "Pull completed workouts from Apple Health & KICKR")
+                endpointRow("get_training_calendar", desc: "Pull scheduled workouts, races & off days")
+                endpointRow("schedule_workouts", desc: "Write cycling/run/swim plans (with intervals & Watch sync)")
+                endpointRow("schedule_race", desc: "Add a target race (e.g., April 25, 2027)")
+                endpointRow("set_day_status", desc: "Mark past/future missed or off days with reasons")
+                endpointRow("undo_ai_write", desc: "Revert any AI write by write_id")
+            }
+
+            Section("Direct REST API Endpoints") {
+                endpointRow("GET /api/v1/profile", desc: "Athlete settings & FTP")
+                endpointRow("GET /api/v1/workouts", desc: "Recent multi-sport workouts")
+                endpointRow("GET /api/v1/calendar", desc: "Races, scheduled workouts & off days")
+                endpointRow("POST /api/v1/schedule", desc: "Write workouts/off days (returns write_id)")
+                endpointRow("POST /api/v1/races", desc: "Schedule a race (returns write_id)")
+                endpointRow("POST /api/v1/day-status", desc: "Update missed/off day reasons")
+                endpointRow("POST /api/v1/undo", desc: "Undo latest or specified write_id")
+            }
+        }
+        .navigationTitle("MCP & API Setup")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func endpointRow(_ name: String, desc: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+                .font(.caption.bold().monospaced())
+                .foregroundStyle(TriTheme.electricCyan)
+            Text(desc)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 1)
+    }
+}
+
+// MARK: - AI Write Audit Log & 1-Tap Undo
+
+private struct AIWriteHistoryView: View {
+    @EnvironmentObject private var store: TriFlowStore
+
+    var body: some View {
+        Group {
+            if store.aiWriteHistory.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "arrow.uturn.backward.circle")
+                        .font(.system(size: 44))
+                        .foregroundStyle(TriTheme.electricCyan)
+                    Text("No AI Writes Yet")
+                        .font(.headline)
+                    Text("Whenever an AI writes to TriFlow via MCP, the Local REST API, a Deep Link, or External AI Paste, a full snapshot is saved here so you can undo it in 1 tap.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(TriTheme.heroBackground)
+            } else {
+                List {
+                    Section {
+                        ForEach(store.aiWriteHistory) { record in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(record.source)
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 2)
+                                                .background(TriTheme.electricCyan.opacity(0.18), in: Capsule())
+                                                .foregroundStyle(TriTheme.electricCyan)
+                                            if record.isUndone {
+                                                Text("Undone")
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.orange.opacity(0.20), in: Capsule())
+                                                    .foregroundStyle(.orange)
+                                            }
+                                        }
+                                        Text(record.summary)
+                                            .font(.subheadline.bold())
+                                            .strikethrough(record.isUndone)
+                                        Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 6)
+                                    if !record.isUndone {
+                                        Button {
+                                            withAnimation(.spring(response: 0.25)) {
+                                                _ = store.undoAIWrite(id: record.id)
+                                            }
+                                        } label: {
+                                            Label("Undo", systemImage: "arrow.uturn.backward")
+                                                .font(.caption.bold())
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 7)
+                                                .background(TriTheme.coralOrange, in: Capsule())
+                                                .foregroundStyle(.black)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    } footer: {
+                        Text("Tapping Undo restores your calendar workouts, races, and off-day markers to their exact state right before that AI write.")
+                    }
+
+                    Section {
+                        Button("Clear Write History", role: .destructive) {
+                            store.clearAIWriteHistory()
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("AI Write History")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+private func copySettingsClipboard(_ text: String) {
+    #if os(iOS)
+    UIPasteboard.general.string = text
+    #elseif os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #endif
+}
+

@@ -14,16 +14,18 @@ public struct SpotifyControllerSheet: View {
     @Environment(\.openURL) private var openURL
     @ObservedObject var spotify: SpotifyPlaybackService
 
-    @State private var selectedTab: BrowserTab = .runna
+    @State private var selectedTab: BrowserTab = .library
     @State private var searchText: String = ""
     @State private var clientIDDraft: String = ""
     @State private var isConnecting = false
     @State private var showConnectForm = false
+    @State private var showLikedSongsList = false
 
     private enum BrowserTab: String, CaseIterable, Identifiable {
+        case starred = "Starred"
+        case library = "Library"
         case runna = "Runna"
         case cycling = "Cycling"
-        case library = "Library"
         case search = "Search"
 
         var id: String { rawValue }
@@ -33,6 +35,10 @@ public struct SpotifyControllerSheet: View {
 
     public init(spotify: SpotifyPlaybackService) {
         self._spotify = ObservedObject(wrappedValue: spotify)
+    }
+
+    private var hasActivePlaybackOrDevice: Bool {
+        !spotify.devices.isEmpty || spotify.playback.hasTrack || spotify.playback.activeDeviceName != nil
     }
 
     public var body: some View {
@@ -45,7 +51,7 @@ public struct SpotifyControllerSheet: View {
                         connectSpotifyCard
                     } else if !spotify.devices.isEmpty {
                         deviceStrip
-                    } else {
+                    } else if !hasActivePlaybackOrDevice {
                         wakeSpotifyBanner
                     }
 
@@ -73,12 +79,14 @@ public struct SpotifyControllerSheet: View {
                     .pickerStyle(.segmented)
 
                     switch selectedTab {
+                    case .starred:
+                        starredSection
+                    case .library:
+                        userLibrarySection
                     case .runna:
                         curatedSection(category: .runna)
                     case .cycling:
                         curatedSection(category: .cycling)
-                    case .library:
-                        userLibrarySection
                     case .search:
                         searchSection
                     }
@@ -117,20 +125,27 @@ public struct SpotifyControllerSheet: View {
                     showConnectForm = true
                 }
                 if spotify.isConnected {
+                    if !spotify.starredItems.isEmpty {
+                        selectedTab = .starred
+                    } else {
+                        selectedTab = .library
+                    }
                     spotify.startPolling()
                     Task {
                         await spotify.refreshDevices()
                         await spotify.refreshPlaybackState()
-                        if spotify.savedAlbums.isEmpty && spotify.userPlaylists.isEmpty {
+                        if spotify.savedAlbums.isEmpty && spotify.userPlaylists.isEmpty && spotify.likedSongs.isEmpty {
                             await spotify.refreshLibrary()
                         }
                     }
+                } else {
+                    selectedTab = .runna
                 }
             }
         }
     }
 
-    // MARK: - Now Playing & Volume Controller Card
+    // MARK: - Now Playing & Single Smart Volume Control Card
 
     private var nowPlayingCard: some View {
         TriGlassCard(accent: spotify.playback.isPlaying ? spotifyGreen : TriTheme.electricCyan) {
@@ -149,13 +164,13 @@ public struct SpotifyControllerSheet: View {
                                 .lineLimit(1)
                         }
 
-                        Text(spotify.playback.hasTrack ? spotify.playback.trackTitle : "Pick a Runna Mix or Cycling Album")
+                        Text(spotify.playback.hasTrack ? spotify.playback.trackTitle : "Pick Liked Songs, a Playlist, or Album")
                             .font(.headline.bold())
                             .lineLimit(1)
 
                         Text(spotify.playback.hasTrack
                              ? "\(spotify.playback.artistName)\(spotify.playback.albumName.isEmpty ? "" : " • \(spotify.playback.albumName)")"
-                             : "Control playback, volume & albums without leaving your ride")
+                             : "Control playback, volume & playlists without leaving your ride")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -206,63 +221,76 @@ public struct SpotifyControllerSheet: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                // Volume Control Bar (-10% / Slider / +10%)
-                HStack(spacing: 10) {
-                    Button {
-                        Task { await spotify.adjustVolume(delta: -10) }
-                    } label: {
-                        Image(systemName: "speaker.wave.1.fill")
-                            .font(.subheadline)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!spotify.isConnected)
-
-                    Slider(
-                        value: Binding(
-                            get: { Double(spotify.playback.volumePercent) },
-                            set: { spotify.playback.volumePercent = Int($0.rounded()) }
-                        ),
-                        in: 0...100,
-                        step: 5
-                    ) { editing in
-                        if !editing {
-                            let target = spotify.playback.volumePercent
-                            Task { await spotify.setVolume(percent: target) }
-                        }
-                    }
-                    .tint(spotifyGreen)
-                    .disabled(!spotify.isConnected)
-
-                    Button {
-                        Task { await spotify.adjustVolume(delta: 10) }
-                    } label: {
-                        Image(systemName: "speaker.wave.3.fill")
-                            .font(.subheadline)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!spotify.isConnected)
-
-                    Text("\(spotify.playback.volumePercent)%")
-                        .font(.caption2.bold().monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .trailing)
-                }
-
+                // Single smart Volume Control:
+                // - On iPhone/iOS local playback: uses ONLY the native iOS hardware volume slider (never shows 2 sliders).
+                // - On external Spotify Connect speakers/Mac/TV (or macOS): uses ONLY the Spotify Connect volume slider.
                 #if os(iOS)
-                HStack(spacing: 8) {
-                    Image(systemName: "iphone")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    NativeSystemVolumeSlider()
-                        .frame(height: 26)
+                if spotify.playback.supportsRemoteVolumeAPI {
+                    remoteSpotifyVolumeBar
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "speaker.wave.1.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        NativeSystemVolumeSlider()
+                            .frame(height: 28)
+                        Image(systemName: "speaker.wave.3.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 2)
                 }
-                .padding(.top, 2)
+                #else
+                remoteSpotifyVolumeBar
                 #endif
             }
+        }
+    }
+
+    private var remoteSpotifyVolumeBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                Task { await spotify.adjustVolume(delta: -10) }
+            } label: {
+                Image(systemName: "speaker.wave.1.fill")
+                    .font(.subheadline)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!spotify.isConnected)
+
+            Slider(
+                value: Binding(
+                    get: { Double(spotify.playback.volumePercent) },
+                    set: { spotify.playback.volumePercent = Int($0.rounded()) }
+                ),
+                in: 0...100,
+                step: 5
+            ) { editing in
+                if !editing {
+                    let target = spotify.playback.volumePercent
+                    Task { await spotify.setVolume(percent: target) }
+                }
+            }
+            .tint(spotifyGreen)
+            .disabled(!spotify.isConnected)
+
+            Button {
+                Task { await spotify.adjustVolume(delta: 10) }
+            } label: {
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.subheadline)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!spotify.isConnected)
+
+            Text("\(spotify.playback.volumePercent)%")
+                .font(.caption2.bold().monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .trailing)
         }
     }
 
@@ -396,6 +424,39 @@ public struct SpotifyControllerSheet: View {
         }
     }
 
+    // MARK: - Starred Favorites Tab
+
+    private var starredSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("STARRED PLAYLISTS & ALBUMS")
+                .font(.caption.bold())
+                .tracking(1.1)
+                .foregroundStyle(.secondary)
+
+            if spotify.starredItems.isEmpty {
+                TriGlassCard {
+                    VStack(spacing: 8) {
+                        Image(systemName: "star.fill")
+                            .font(.title2)
+                            .foregroundStyle(.yellow)
+                        Text("No Starred Playlists Yet")
+                            .font(.subheadline.bold())
+                        Text("Tap the star icon on any playlist, Runna mix, or album to pin it here and at the top of your Library.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+            } else {
+                ForEach(spotify.starredItems) { item in
+                    spotifyMediaRow(item)
+                }
+            }
+        }
+    }
+
     // MARK: - Curated Runna & Cycling Packs
 
     private func curatedSection(category: CuratedAudioPick.Category) -> some View {
@@ -420,6 +481,9 @@ public struct SpotifyControllerSheet: View {
 
     private func curatedPickRow(_ pick: CuratedAudioPick) -> some View {
         let accent = colorFromHex(pick.accentHex)
+        let starURI = pick.spotifyURI ?? "triflow:pick:\(pick.id)"
+        let starred = spotify.isStarred(uri: starURI)
+
         return TriGlassCard(accent: accent.opacity(0.4)) {
             HStack(spacing: 12) {
                 ZStack {
@@ -463,6 +527,18 @@ public struct SpotifyControllerSheet: View {
                 }
 
                 Button {
+                    withAnimation(.spring(response: 0.22)) {
+                        spotify.toggleStar(pick: pick)
+                    }
+                } label: {
+                    Image(systemName: starred ? "star.fill" : "star")
+                        .font(.subheadline)
+                        .foregroundStyle(starred ? .yellow : .secondary)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+
+                Button {
                     if spotify.isConnected {
                         Task { await spotify.playCuratedPick(pick) }
                     } else if let directURL = pick.webURL {
@@ -480,7 +556,7 @@ public struct SpotifyControllerSheet: View {
         }
     }
 
-    // MARK: - User's Saved Spotify Albums & Playlists
+    // MARK: - User's Liked Songs, Playlists (Above Albums), & Saved Albums
 
     private var userLibrarySection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -490,9 +566,9 @@ public struct SpotifyControllerSheet: View {
                         Image(systemName: "square.stack.fill")
                             .font(.title2)
                             .foregroundStyle(spotifyGreen)
-                        Text("Connect Spotify to Browse Your Albums")
+                        Text("Connect Spotify to Browse Your Library")
                             .font(.subheadline.bold())
-                        Text("Once signed in, your saved Spotify Albums and Playlists appear right here for 1-tap playback mid-ride.")
+                        Text("Once signed in, your Liked Songs, Playlists, and Saved Albums appear right here for 1-tap playback mid-ride.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -508,34 +584,146 @@ public struct SpotifyControllerSheet: View {
                 }
                 .padding(.vertical, 24)
             } else {
+                // 1. Liked Songs Hero Card (Play, Shuffle, or expand recent tracks)
+                likedSongsCard
+
+                // 2. Playlists ABOVE Albums (starred playlists pinned to the top!)
+                if !spotify.sortedUserPlaylists.isEmpty {
+                    Text("YOUR PLAYLISTS")
+                        .font(.caption.bold())
+                        .tracking(1.1)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+
+                    ForEach(spotify.sortedUserPlaylists) { item in
+                        spotifyMediaRow(item)
+                    }
+                }
+
+                // 3. Saved Albums
                 if !spotify.savedAlbums.isEmpty {
                     Text("YOUR SAVED ALBUMS")
                         .font(.caption.bold())
                         .tracking(1.1)
                         .foregroundStyle(.secondary)
+                        .padding(.top, 4)
 
                     ForEach(spotify.savedAlbums) { item in
                         spotifyMediaRow(item)
                     }
                 }
 
-                if !spotify.userPlaylists.isEmpty {
-                    Text("YOUR PLAYLISTS")
-                        .font(.caption.bold())
-                        .tracking(1.1)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-
-                    ForEach(spotify.userPlaylists) { item in
-                        spotifyMediaRow(item)
-                    }
-                }
-
-                if spotify.savedAlbums.isEmpty && spotify.userPlaylists.isEmpty {
+                if spotify.likedSongs.isEmpty && spotify.userPlaylists.isEmpty && spotify.savedAlbums.isEmpty {
                     TriGlassCard {
-                        Text("No saved albums or playlists returned yet. Tap refresh in the top-right corner.")
+                        Text("No Liked Songs, playlists, or saved albums returned yet. Tap refresh in the top-right corner.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var likedSongsCard: some View {
+        let countLabel = spotify.likedSongsTotal > 0
+            ? "\(spotify.likedSongsTotal) saved tracks"
+            : (spotify.likedSongs.isEmpty ? "Tap play to load your Liked Songs" : "\(spotify.likedSongs.count) tracks loaded")
+
+        return TriGlassCard(accent: Color(red: 0.48, green: 0.36, blue: 0.96)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.36, green: 0.22, blue: 0.95), Color(red: 0.62, green: 0.80, blue: 0.96)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 50, height: 50)
+                        Image(systemName: "heart.fill")
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Liked Songs")
+                            .font(.headline.bold())
+                        Text(countLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        Task { await spotify.playLikedSongs(shuffle: true) }
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .font(.subheadline.bold())
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        Task { await spotify.playLikedSongs(startingAt: 0, shuffle: false) }
+                    } label: {
+                        Image(systemName: "play.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(spotifyGreen)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !spotify.likedSongs.isEmpty {
+                    Button {
+                        withAnimation(.spring(response: 0.25)) {
+                            showLikedSongsList.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text(showLikedSongsList ? "Hide Recent Liked Songs" : "Browse Recent Liked Songs (\(spotify.likedSongs.count))")
+                                .font(.caption2.bold())
+                                .foregroundStyle(TriTheme.electricCyan)
+                            Spacer()
+                            Image(systemName: showLikedSongsList ? "chevron.up" : "chevron.down")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    if showLikedSongsList {
+                        VStack(spacing: 8) {
+                            ForEach(Array(spotify.likedSongs.prefix(20).enumerated()), id: \.element.id) { index, track in
+                                Button {
+                                    Task { await spotify.playLikedSongs(startingAt: index, shuffle: false) }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        artworkView(url: track.artworkURL, size: 36)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(track.title)
+                                                .font(.caption.bold())
+                                                .foregroundStyle(spotify.playback.trackURI == track.uri ? spotifyGreen : .white)
+                                                .lineLimit(1)
+                                            Text(track.artistName)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Image(systemName: spotify.playback.trackURI == track.uri && spotify.playback.isPlaying ? "waveform" : "play.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(spotifyGreen)
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
             }
@@ -583,7 +771,9 @@ public struct SpotifyControllerSheet: View {
 
     private func spotifyMediaRow(_ item: SpotifyMediaItem) -> some View {
         let isCurrent = spotify.playback.contextURI == item.uri
-        return TriGlassCard(accent: isCurrent ? spotifyGreen : nil) {
+        let starred = spotify.isStarred(uri: item.uri)
+
+        return TriGlassCard(accent: isCurrent ? spotifyGreen : (starred ? .yellow.opacity(0.45) : nil)) {
             HStack(spacing: 12) {
                 artworkView(url: item.artworkURL, size: 48)
 
@@ -606,7 +796,19 @@ public struct SpotifyControllerSheet: View {
                 Spacer(minLength: 4)
 
                 Button {
-                    Task { await spotify.playContext(uri: item.uri, title: item.title) }
+                    withAnimation(.spring(response: 0.22)) {
+                        spotify.toggleStar(item)
+                    }
+                } label: {
+                    Image(systemName: starred ? "star.fill" : "star")
+                        .font(.subheadline)
+                        .foregroundStyle(starred ? .yellow : .secondary)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    Task { await spotify.playMediaItem(item) }
                 } label: {
                     Image(systemName: isCurrent && spotify.playback.isPlaying ? "waveform.circle.fill" : "play.circle.fill")
                         .font(.title2)
@@ -742,19 +944,21 @@ public struct SpotifyRideMiniBar: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button {
-                        Task { await spotify.adjustVolume(delta: -10) }
-                    } label: {
-                        Image(systemName: "speaker.minus.fill").font(.caption2)
-                    }
-                    .buttonStyle(.plain)
+                    if spotify.playback.supportsRemoteVolumeAPI {
+                        Button {
+                            Task { await spotify.adjustVolume(delta: -10) }
+                        } label: {
+                            Image(systemName: "speaker.minus.fill").font(.caption2)
+                        }
+                        .buttonStyle(.plain)
 
-                    Button {
-                        Task { await spotify.adjustVolume(delta: 10) }
-                    } label: {
-                        Image(systemName: "speaker.plus.fill").font(.caption2)
+                        Button {
+                            Task { await spotify.adjustVolume(delta: 10) }
+                        } label: {
+                            Image(systemName: "speaker.plus.fill").font(.caption2)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
                 .foregroundStyle(.white)
             } else {

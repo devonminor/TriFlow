@@ -258,6 +258,104 @@ public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// A single structured interval step for Running or Swimming plans (exported directly to Apple Watch via WorkoutKit).
+public struct PlannedWorkoutStep: Identifiable, Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case warmup
+        case work
+        case recovery
+        case cooldown
+    }
+
+    public enum GoalType: String, Codable, CaseIterable, Sendable {
+        case time
+        case distance
+        case open
+    }
+
+    public var id: UUID
+    public var kind: Kind
+    public var name: String
+    public var goalType: GoalType
+    /// Duration in seconds when `goalType == .time`, or distance in meters when `goalType == .distance`.
+    public var goalValue: Double
+    /// Optional target Heart Rate Zone (1...5) used for Apple Watch running alerts.
+    public var targetHRZone: Int?
+
+    public init(
+        id: UUID = UUID(),
+        kind: Kind,
+        name: String = "",
+        goalType: GoalType,
+        goalValue: Double = 0,
+        targetHRZone: Int? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.goalType = goalType
+        self.goalValue = max(0, goalValue)
+        self.targetHRZone = targetHRZone.map { min(5, max(1, $0)) }
+    }
+
+    public func formattedGoal(unitSystem: UnitSystem, isSwimming: Bool) -> String {
+        switch goalType {
+        case .open:
+            return "Open"
+        case .time:
+            let totalSec = Int(goalValue.rounded())
+            if totalSec >= 60 {
+                let mins = totalSec / 60
+                let rem = totalSec % 60
+                return rem == 0 ? "\(mins)m" : "\(mins)m \(rem)s"
+            }
+            return "\(totalSec)s"
+        case .distance:
+            if isSwimming {
+                if unitSystem == .imperial {
+                    let yards = Int((goalValue * 1.0936133).rounded())
+                    return "\(yards) yd"
+                } else {
+                    return "\(Int(goalValue.rounded())) m"
+                }
+            } else {
+                if unitSystem == .imperial {
+                    let miles = goalValue / 1609.344
+                    if miles >= 0.25 {
+                        return String(format: "%.2g mi", (miles * 100).rounded() / 100)
+                    } else {
+                        return "\(Int(goalValue.rounded())) m"
+                    }
+                } else {
+                    if goalValue >= 1000 {
+                        let km = goalValue / 1000.0
+                        return String(format: "%.2g km", (km * 100).rounded() / 100)
+                    } else {
+                        return "\(Int(goalValue.rounded())) m"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A repeatable block of work / recovery steps (or a single warmup / cooldown block) for Apple Watch structured workouts.
+public struct PlannedIntervalBlock: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var iterations: Int
+    public var steps: [PlannedWorkoutStep]
+
+    public init(
+        id: UUID = UUID(),
+        iterations: Int = 1,
+        steps: [PlannedWorkoutStep]
+    ) {
+        self.id = id
+        self.iterations = max(1, iterations)
+        self.steps = steps
+    }
+}
+
 /// A planned workout scheduled on any future (or current) date, either manually or imported from an external AI coach.
 public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
@@ -271,6 +369,14 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
     public var sourceAI: String
     public var isCompleted: Bool
     public var steps: [WorkoutStep]?
+    /// Optional indoor/outdoor hint (`true` for Pool Swim / Treadmill Run; `false` for Outdoor Run / Open Water Swim).
+    public var isIndoor: Bool?
+    /// Optional total planned distance in meters (e.g., 1800 yd pool swim or 5 mi run).
+    public var plannedDistanceMeters: Double?
+    /// Optional structured interval blocks for Running / Swimming plans synced to Apple Watch Workout app via WorkoutKit.
+    public var intervalBlocks: [PlannedIntervalBlock]?
+    /// Timestamp when this workout was pushed to Apple Fitness / Apple Watch via WorkoutKit.
+    public var syncedToAppleFitnessAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -283,7 +389,11 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
         notes: String = "",
         sourceAI: String = "Manual",
         isCompleted: Bool = false,
-        steps: [WorkoutStep]? = nil
+        steps: [WorkoutStep]? = nil,
+        isIndoor: Bool? = nil,
+        plannedDistanceMeters: Double? = nil,
+        intervalBlocks: [PlannedIntervalBlock]? = nil,
+        syncedToAppleFitnessAt: Date? = nil
     ) {
         self.id = id
         self.dayKey = dayKey
@@ -296,10 +406,57 @@ public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
         self.sourceAI = sourceAI
         self.isCompleted = isCompleted
         self.steps = steps
+        self.isIndoor = isIndoor
+        self.plannedDistanceMeters = plannedDistanceMeters
+        self.intervalBlocks = intervalBlocks
+        self.syncedToAppleFitnessAt = syncedToAppleFitnessAt
     }
 
     public var date: Date {
         CalendarDayKey.date(from: dayKey) ?? Date()
+    }
+
+    /// Running and Swimming plans can be sent directly to the Apple Watch Workout app (Apple Fitness) via WorkoutKit.
+    public var supportsAppleFitnessWatchSync: Bool {
+        discipline == .running || discipline == .swimming
+    }
+
+    public var isSyncedToAppleFitness: Bool {
+        syncedToAppleFitnessAt != nil
+    }
+
+    public var effectiveIsIndoor: Bool {
+        if let isIndoor { return isIndoor }
+        return discipline == .swimming // Pool swimming by default; outdoor running by default
+    }
+
+    /// Human-readable 1-line summary of structured intervals (e.g., "10m WU • 5× (4m / 2m) • 5m CD").
+    public func intervalSummary(unitSystem: UnitSystem) -> String? {
+        guard let blocks = intervalBlocks, !blocks.isEmpty else { return nil }
+        let isSwim = (discipline == .swimming)
+        let parts: [String] = blocks.compactMap { block in
+            guard !block.steps.isEmpty else { return nil }
+            if block.iterations == 1, block.steps.count == 1, let single = block.steps.first {
+                let goalStr = single.formattedGoal(unitSystem: unitSystem, isSwimming: isSwim)
+                let label: String
+                switch single.kind {
+                case .warmup: label = "WU"
+                case .cooldown: label = "CD"
+                case .work: label = single.name.isEmpty ? "Main" : single.name
+                case .recovery: label = "Rest"
+                }
+                let zoneStr = single.targetHRZone.map { " Z\($0)" } ?? ""
+                return "\(goalStr) \(label)\(zoneStr)"
+            }
+            let stepStrs = block.steps.map { step -> String in
+                let g = step.formattedGoal(unitSystem: unitSystem, isSwimming: isSwim)
+                let z = step.targetHRZone.map { " Z\($0)" } ?? ""
+                return "\(g)\(z)"
+            }
+            let joined = stepStrs.joined(separator: " / ")
+            return block.iterations > 1 ? "\(block.iterations)× (\(joined))" : joined
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
     }
 
     /// Converts a scheduled cycling session into a playable `StructuredWorkout` for the Wahoo KICKR CORE II.
@@ -420,11 +577,16 @@ public enum AIScheduleImporter {
             return "\n        - Recovery & Support disciplines tracked: \(parts.joined(separator: ", "))"
         }()
 
+        let dayPlus1 = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 1, to: startDate) ?? startDate, calendar: cal)
+        let dayPlus2 = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 2, to: startDate) ?? startDate, calendar: cal)
+        let dayPlus6 = CalendarDayKey.key(for: cal.date(byAdding: .day, value: 6, to: startDate) ?? startDate, calendar: cal)
+
         return """
         Build a \(horizonDays)-day triathlon training schedule for me from \(startKey) to \(endKey) to import directly into my TriFlow app.
 
-        Athlete Profile:
-        - Cycling FTP: \(settings.ftpWatts) W (Wahoo KICKR CORE II smart trainer with ERG mode)
+        How I train with TriFlow:
+        - Cycling workouts run directly in TriFlow on my Wahoo KICKR CORE II smart trainer (ERG mode, FTP: \(settings.ftpWatts) W).
+        - Running & Swimming workouts sync directly from TriFlow to Apple Fitness / Apple Watch Workout app (WorkoutKit) so I can execute structured intervals on my Apple Watch. Include structured `intervals` for runs and pool swims whenever helpful!
         - Max Heart Rate: \(settings.maxHeartRate) bpm
         - Weekly targets: \(t.strengthSessionsPerWeek)× Strength/Lifting, \(t.swimSessionsPerWeek)× Swim, \(t.runSessionsPerWeek)× Run, \(t.bikeSessionsPerWeek)× Bike\(supportLine)
         \(raceLines)\(blockedLines)\(goalSection)
@@ -443,17 +605,54 @@ public enum AIScheduleImporter {
               "notes": "10m warmup, 2×15m @ 90% FTP w/ 5m spin, 5m cooldown"
             },
             {
-              "date": "\(CalendarDayKey.key(for: cal.date(byAdding: .day, value: 1, to: startDate) ?? startDate, calendar: cal))",
+              "date": "\(dayPlus1)",
               "discipline": "running",
-              "title": "Easy Aerobic Run",
+              "title": "Threshold Cruise Intervals",
+              "duration_minutes": 45,
+              "indoor": false,
+              "intensity": "Z4 Threshold",
+              "notes": "Syncs to Apple Watch Workout app",
+              "intervals": {
+                "warmup": { "duration_minutes": 10, "hr_zone": 2 },
+                "blocks": [
+                  {
+                    "iterations": 4,
+                    "steps": [
+                      { "kind": "work", "name": "Tempo", "duration_minutes": 5, "hr_zone": 4 },
+                      { "kind": "recovery", "name": "Easy Jog", "duration_minutes": 2, "hr_zone": 2 }
+                    ]
+                  }
+                ],
+                "cooldown": { "duration_minutes": 7, "hr_zone": 1 }
+              }
+            },
+            {
+              "date": "\(dayPlus2)",
+              "discipline": "swimming",
+              "title": "Aerobic 100s Pool Set",
               "duration_minutes": 40,
-              "intensity": "Z2 Easy",
-              "notes": "Keep HR under \(Int(Double(settings.maxHeartRate) * 0.72)) bpm"
+              "indoor": true,
+              "distance_yards": 1800,
+              "intensity": "Z2–Z3 Aerobic",
+              "notes": "Syncs to Apple Watch Pool Swim",
+              "intervals": {
+                "warmup": { "distance_yards": 400 },
+                "blocks": [
+                  {
+                    "iterations": 10,
+                    "steps": [
+                      { "kind": "work", "name": "Steady Free", "distance_yards": 100 },
+                      { "kind": "recovery", "name": "Wall Rest", "duration_seconds": 20 }
+                    ]
+                  }
+                ],
+                "cooldown": { "distance_yards": 400 }
+              }
             }
           ],
           "day_statuses": [
             {
-              "date": "\(CalendarDayKey.key(for: cal.date(byAdding: .day, value: 6, to: startDate) ?? startDate, calendar: cal))",
+              "date": "\(dayPlus6)",
               "reasons": ["rest_day"],
               "note": "Full recovery & mobility"
             }
@@ -541,6 +740,10 @@ public enum AIScheduleImporter {
                 return nil
             }()
 
+            let isIndoor: Bool? = (item["indoor"] as? Bool) ?? (item["is_indoor"] as? Bool) ?? (item["isIndoor"] as? Bool)
+            let plannedDistanceMeters = parseDistanceMeters(from: item)
+            let intervalBlocks = parseIntervalBlocks(from: item)
+
             let intensity = (item["intensity"] as? String)
                 ?? (item["zone"] as? String)
                 ?? (item["target_intensity"] as? String)
@@ -557,7 +760,10 @@ public enum AIScheduleImporter {
                     targetPowerWatts: targetWatts,
                     targetIntensityLabel: intensity,
                     notes: notes,
-                    sourceAI: itemSource
+                    sourceAI: itemSource,
+                    isIndoor: isIndoor,
+                    plannedDistanceMeters: plannedDistanceMeters,
+                    intervalBlocks: intervalBlocks
                 )
             )
         }
@@ -637,6 +843,134 @@ public enum AIScheduleImporter {
         return .cycling
     }
 
+    private static func parseDouble(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d }
+        if let i = value as? Int { return Double(i) }
+        if let s = value as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return nil
+    }
+
+    private static func parseInt(_ value: Any?) -> Int? {
+        if let i = value as? Int { return i }
+        if let d = value as? Double { return Int(d.rounded()) }
+        if let s = value as? String { return Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return nil
+    }
+
+    private static func parseDistanceMeters(from dict: [String: Any]) -> Double? {
+        if let m = parseDouble(dict["distance_meters"] ?? dict["distanceMeters"]), m > 0 {
+            return m
+        }
+        if let yd = parseDouble(dict["distance_yards"] ?? dict["distanceYards"]), yd > 0 {
+            return yd * 0.9144
+        }
+        if let km = parseDouble(dict["distance_km"] ?? dict["distanceKm"]), km > 0 {
+            return km * 1000.0
+        }
+        if let mi = parseDouble(dict["distance_miles"] ?? dict["distanceMiles"]), mi > 0 {
+            return mi * 1609.344
+        }
+        return nil
+    }
+
+    private static func parsePlannedStep(from dict: [String: Any], defaultKind: PlannedWorkoutStep.Kind) -> PlannedWorkoutStep? {
+        let rawKind = ((dict["kind"] as? String) ?? (dict["type"] as? String) ?? defaultKind.rawValue).lowercased()
+        let kind: PlannedWorkoutStep.Kind
+        if rawKind.contains("warm") {
+            kind = .warmup
+        } else if rawKind.contains("cool") {
+            kind = .cooldown
+        } else if rawKind.contains("rec") || rawKind.contains("rest") || rawKind.contains("easy") {
+            kind = .recovery
+        } else if rawKind.contains("work") || rawKind.contains("main") || rawKind.contains("tempo") || rawKind.contains("hard") {
+            kind = .work
+        } else {
+            kind = defaultKind
+        }
+
+        let name = ((dict["name"] as? String) ?? (dict["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hrZone = parseInt(dict["hr_zone"] ?? dict["hrZone"] ?? dict["zone"])
+
+        if let distMeters = parseDistanceMeters(from: dict), distMeters > 0 {
+            return PlannedWorkoutStep(kind: kind, name: name, goalType: .distance, goalValue: distMeters, targetHRZone: hrZone)
+        }
+        if let secs = parseDouble(dict["duration_seconds"] ?? dict["durationSeconds"]), secs > 0 {
+            return PlannedWorkoutStep(kind: kind, name: name, goalType: .time, goalValue: secs, targetHRZone: hrZone)
+        }
+        if let mins = parseDouble(dict["duration_minutes"] ?? dict["durationMinutes"]), mins > 0 {
+            return PlannedWorkoutStep(kind: kind, name: name, goalType: .time, goalValue: mins * 60.0, targetHRZone: hrZone)
+        }
+        if (dict["open"] as? Bool) == true || ((dict["goal"] as? String)?.lowercased() == "open") {
+            return PlannedWorkoutStep(kind: kind, name: name, goalType: .open, goalValue: 0, targetHRZone: hrZone)
+        }
+        return nil
+    }
+
+    private static func parseIntervalBlocks(from item: [String: Any]) -> [PlannedIntervalBlock]? {
+        var blocks: [PlannedIntervalBlock] = []
+
+        // Support object format: { "warmup": {...}, "blocks": [...], "cooldown": {...} }
+        if let container = item["intervals"] as? [String: Any] {
+            if let wuDict = container["warmup"] as? [String: Any],
+               let wu = parsePlannedStep(from: wuDict, defaultKind: .warmup) {
+                blocks.append(PlannedIntervalBlock(iterations: 1, steps: [wu]))
+            }
+            if let rawBlocks = (container["blocks"] as? [[String: Any]]) ?? (container["sets"] as? [[String: Any]]) {
+                for rawBlock in rawBlocks {
+                    let iters = max(1, parseInt(rawBlock["iterations"] ?? rawBlock["repeats"] ?? rawBlock["reps"]) ?? 1)
+                    if let rawSteps = rawBlock["steps"] as? [[String: Any]] {
+                        let parsedSteps = rawSteps.compactMap { parsePlannedStep(from: $0, defaultKind: .work) }
+                        if !parsedSteps.isEmpty {
+                            blocks.append(PlannedIntervalBlock(iterations: iters, steps: parsedSteps))
+                        }
+                    } else if let single = parsePlannedStep(from: rawBlock, defaultKind: .work) {
+                        blocks.append(PlannedIntervalBlock(iterations: iters, steps: [single]))
+                    }
+                }
+            }
+            if let cdDict = container["cooldown"] as? [String: Any],
+               let cd = parsePlannedStep(from: cdDict, defaultKind: .cooldown) {
+                blocks.append(PlannedIntervalBlock(iterations: 1, steps: [cd]))
+            }
+        } else if let rawArr = item["intervals"] as? [[String: Any]] {
+            // Support flat array of blocks or steps
+            for entry in rawArr {
+                let iters = max(1, parseInt(entry["iterations"] ?? entry["repeats"] ?? entry["reps"]) ?? 1)
+                if let rawSteps = entry["steps"] as? [[String: Any]] {
+                    let parsedSteps = rawSteps.compactMap { parsePlannedStep(from: $0, defaultKind: .work) }
+                    if !parsedSteps.isEmpty {
+                        blocks.append(PlannedIntervalBlock(iterations: iters, steps: parsedSteps))
+                    }
+                } else if let single = parsePlannedStep(from: entry, defaultKind: .work) {
+                    blocks.append(PlannedIntervalBlock(iterations: iters, steps: [single]))
+                }
+            }
+        } else {
+            // Also accept top-level warmup/blocks/cooldown on the workout item
+            if let wuDict = item["warmup"] as? [String: Any],
+               let wu = parsePlannedStep(from: wuDict, defaultKind: .warmup) {
+                blocks.append(PlannedIntervalBlock(iterations: 1, steps: [wu]))
+            }
+            if let rawBlocks = item["blocks"] as? [[String: Any]] {
+                for rawBlock in rawBlocks {
+                    let iters = max(1, parseInt(rawBlock["iterations"] ?? rawBlock["repeats"] ?? rawBlock["reps"]) ?? 1)
+                    if let rawSteps = rawBlock["steps"] as? [[String: Any]] {
+                        let parsedSteps = rawSteps.compactMap { parsePlannedStep(from: $0, defaultKind: .work) }
+                        if !parsedSteps.isEmpty {
+                            blocks.append(PlannedIntervalBlock(iterations: iters, steps: parsedSteps))
+                        }
+                    }
+                }
+            }
+            if let cdDict = item["cooldown"] as? [String: Any],
+               let cd = parsePlannedStep(from: cdDict, defaultKind: .cooldown) {
+                blocks.append(PlannedIntervalBlock(iterations: 1, steps: [cd]))
+            }
+        }
+
+        return blocks.isEmpty ? nil : blocks
+    }
+
     private static func extractJSONSubstring(from text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Prefer fenced ```json ... ``` or ``` ... ``` block if present
@@ -677,3 +1011,53 @@ public enum AIScheduleImporter {
         return String(trimmed[s...e])
     }
 }
+
+/// Complete calendar state captured immediately before an AI / MCP / API write so the athlete can Undo any write from Settings.
+public struct CalendarStateSnapshot: Codable, Equatable, Sendable {
+    public var scheduledWorkouts: [ScheduledWorkout]
+    public var calendarDayStatuses: [String: CalendarDayStatus]
+    public var scheduledRaces: [ScheduledRace]
+
+    public init(
+        scheduledWorkouts: [ScheduledWorkout],
+        calendarDayStatuses: [String: CalendarDayStatus],
+        scheduledRaces: [ScheduledRace]
+    ) {
+        self.scheduledWorkouts = scheduledWorkouts
+        self.calendarDayStatuses = calendarDayStatuses
+        self.scheduledRaces = scheduledRaces
+    }
+}
+
+/// Audit log entry for any write performed via MCP, Local REST API, Deep Link, or External AI Import — with 1-tap Undo in Settings.
+public struct AIWriteRecord: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var timestamp: Date
+    public var source: String
+    public var action: String
+    public var summary: String
+    public var beforeSnapshot: CalendarStateSnapshot
+    public var isUndone: Bool
+    public var undoneAt: Date?
+
+    public init(
+        id: UUID = UUID(),
+        timestamp: Date = Date(),
+        source: String,
+        action: String,
+        summary: String,
+        beforeSnapshot: CalendarStateSnapshot,
+        isUndone: Bool = false,
+        undoneAt: Date? = nil
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.source = source
+        self.action = action
+        self.summary = summary
+        self.beforeSnapshot = beforeSnapshot
+        self.isUndone = isUndone
+        self.undoneAt = undoneAt
+    }
+}
+

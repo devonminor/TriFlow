@@ -145,6 +145,7 @@ public final class HealthKitSyncService: ObservableObject {
 
         let shareTypes: Set<HKSampleType> = [
             HKObjectType.workoutType(),
+            HKQuantityType(.bodyMass),
             HKQuantityType(.cyclingPower),
             HKQuantityType(.cyclingCadence),
             HKQuantityType(.cyclingSpeed),
@@ -183,6 +184,48 @@ public final class HealthKitSyncService: ObservableObject {
 
         try await healthStore.requestAuthorization(toShare: shareTypes, read: readTypes)
         isAuthorized = true
+        #else
+        throw SyncError.unavailableOnPlatform
+        #endif
+    }
+
+    /// Pulls ALL historical body mass (weight) entries from Apple Health (no date limit) sorted chronologically.
+    public func fetchAllBodyMassHistory() async throws -> [MetricHistoryPoint] {
+        #if canImport(HealthKit) && !os(macOS)
+        guard HKHealthStore.isHealthDataAvailable() else {
+            throw SyncError.unavailableOnPlatform
+        }
+        try await requestAuthorization()
+
+        let type = HKQuantityType(.bodyMass)
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: type)],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .forward)]
+        )
+        let samples = try await descriptor.result(for: healthStore)
+        return samples.compactMap { sample in
+            let kg = sample.quantity.doubleValue(for: .gramUnit(with: .kilo))
+            guard kg > 20 && kg < 350 else { return nil }
+            return MetricHistoryPoint(id: sample.uuid, date: sample.startDate, value: kg)
+        }
+        #else
+        throw SyncError.unavailableOnPlatform
+        #endif
+    }
+
+    /// Writes a newly logged body weight entry back to Apple Health so future weights stay 2-way synced.
+    public func saveBodyWeight(kilograms: Double, date: Date = Date()) async throws {
+        #if canImport(HealthKit) && !os(macOS)
+        guard HKHealthStore.isHealthDataAvailable() else {
+            throw SyncError.unavailableOnPlatform
+        }
+        guard kilograms > 20 && kilograms < 350 else { return }
+        try await requestAuthorization()
+
+        let type = HKQuantityType(.bodyMass)
+        let quantity = HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: kilograms)
+        let sample = HKQuantitySample(type: type, quantity: quantity, start: date, end: date)
+        try await healthStore.save(sample)
         #else
         throw SyncError.unavailableOnPlatform
         #endif

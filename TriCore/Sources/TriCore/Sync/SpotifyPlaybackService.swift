@@ -21,7 +21,7 @@ public struct CuratedAudioPick: Identifiable, Hashable, Sendable {
         public var id: String { rawValue }
     }
 
-    public enum MediaKind: String, Sendable {
+    public enum MediaKind: String, Codable, Sendable {
         case album
         case playlist
     }
@@ -437,6 +437,8 @@ public struct SpotifyPlaybackState: Equatable, Sendable {
     public var volumePercent: Int
     public var activeDeviceID: String?
     public var activeDeviceName: String?
+    public var activeDeviceType: String?
+    public var activeDeviceSupportsVolume: Bool
 
     public init(
         isPlaying: Bool = false,
@@ -450,7 +452,9 @@ public struct SpotifyPlaybackState: Equatable, Sendable {
         durationMs: Int = 0,
         volumePercent: Int = 70,
         activeDeviceID: String? = nil,
-        activeDeviceName: String? = nil
+        activeDeviceName: String? = nil,
+        activeDeviceType: String? = nil,
+        activeDeviceSupportsVolume: Bool = false
     ) {
         self.isPlaying = isPlaying
         self.trackTitle = trackTitle
@@ -464,9 +468,19 @@ public struct SpotifyPlaybackState: Equatable, Sendable {
         self.volumePercent = volumePercent
         self.activeDeviceID = activeDeviceID
         self.activeDeviceName = activeDeviceName
+        self.activeDeviceType = activeDeviceType
+        self.activeDeviceSupportsVolume = activeDeviceSupportsVolume
     }
 
     public var hasTrack: Bool { !trackTitle.isEmpty }
+
+    /// True only when Spotify's Web API actually supports remote volume control on the active device
+    /// (e.g., Mac, Spotify Connect speaker, TV — never iPhone/iPad where iOS rejects remote volume).
+    public var supportsRemoteVolumeAPI: Bool {
+        guard activeDeviceSupportsVolume, activeDeviceID != nil else { return false }
+        let kind = (activeDeviceType ?? "").lowercased()
+        return kind != "smartphone" && kind != "tablet"
+    }
 
     public var progressFraction: Double {
         guard durationMs > 0 else { return 0 }
@@ -474,8 +488,8 @@ public struct SpotifyPlaybackState: Equatable, Sendable {
     }
 }
 
-/// A Spotify album or playlist returned from Saved Library or Search.
-public struct SpotifyMediaItem: Identifiable, Hashable, Sendable {
+/// A Spotify album or playlist returned from Saved Library, Official Runna, Starred, or Search.
+public struct SpotifyMediaItem: Identifiable, Hashable, Codable, Sendable {
     public let id: String
     public let uri: String
     public let title: String
@@ -503,6 +517,32 @@ public struct SpotifyMediaItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// A saved/liked Spotify track from the user's Liked Songs collection (`GET /v1/me/tracks`).
+public struct SpotifyTrackItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let uri: String
+    public let title: String
+    public let artistName: String
+    public let albumName: String
+    public let artworkURL: URL?
+
+    public init(
+        id: String,
+        uri: String,
+        title: String,
+        artistName: String,
+        albumName: String,
+        artworkURL: URL? = nil
+    ) {
+        self.id = id
+        self.uri = uri
+        self.title = title
+        self.artistName = artistName
+        self.albumName = albumName
+        self.artworkURL = artworkURL
+    }
+}
+
 /// An available Spotify Connect playback device (iPhone, Mac, speaker, etc.).
 public struct SpotifyConnectDevice: Identifiable, Hashable, Sendable {
     public let id: String
@@ -510,22 +550,30 @@ public struct SpotifyConnectDevice: Identifiable, Hashable, Sendable {
     public let type: String
     public let isActive: Bool
     public let volumePercent: Int?
+    public let supportsVolume: Bool
 
-    public init(id: String, name: String, type: String, isActive: Bool, volumePercent: Int?) {
+    public init(
+        id: String,
+        name: String,
+        type: String,
+        isActive: Bool,
+        volumePercent: Int?,
+        supportsVolume: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.type = type
         self.isActive = isActive
         self.volumePercent = volumePercent
+        self.supportsVolume = supportsVolume
     }
 }
 
 /// Native Spotify Web API OAuth2 PKCE controller (zero Client Secret needed on device; iOS + macOS).
 /// Supports:
-/// - Play / Pause, Next / Previous track, Volume Up / Down (0–100%)
-/// - Playing curated Runna playlists & Cycling albums (auto-resolved via live Spotify Search)
-/// - Browsing & playing your Saved Spotify Albums, Playlists, and live Spotify Search results
-/// - Switching Spotify Connect playback devices
+/// - Play / Pause, Next / Previous track, smart single Volume slider, and Spotify Connect device switching
+/// - Playing your Liked Songs (Play or Shuffle), Starred playlists/albums, Saved Playlists & Albums, and Search
+/// - Playing all 16 official Runna playlists (`p8u4bg39u8ew4b58wtkpj73f8`) & curated Cycling albums
 @MainActor
 public final class SpotifyPlaybackService: NSObject, ObservableObject {
     public enum SpotifyError: Error, LocalizedError {
@@ -560,6 +608,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         static let refreshToken = "spotify_refresh_token"
         static let expiresAt = "spotify_expires_at"
         static let displayName = "spotify_display_name"
+        static let starredItems = "com.triflow.spotify_starred_items_v1"
     }
 
     public static let callbackScheme = "triflow"
@@ -580,6 +629,9 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
     @Published public var savedAlbums: [SpotifyMediaItem] = []
     @Published public var userPlaylists: [SpotifyMediaItem] = []
     @Published public var officialRunnaPlaylists: [SpotifyMediaItem] = []
+    @Published public var likedSongs: [SpotifyTrackItem] = []
+    @Published public var likedSongsTotal: Int = 0
+    @Published public var starredItems: [SpotifyMediaItem] = []
     @Published public var searchResults: [SpotifyMediaItem] = []
     @Published public var devices: [SpotifyConnectDevice] = []
     @Published public var isLoadingLibrary: Bool = false
@@ -596,6 +648,50 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         self.clientID = KeychainStore.load(forKey: Keys.clientID) ?? ""
         self.connectedDisplayName = KeychainStore.load(forKey: Keys.displayName)
         self.isConnected = KeychainStore.load(forKey: Keys.refreshToken) != nil
+        if let data = UserDefaults.standard.data(forKey: Keys.starredItems),
+           let decoded = try? JSONDecoder().decode([SpotifyMediaItem].self, from: data) {
+            self.starredItems = decoded
+        }
+    }
+
+    public func isStarred(uri: String) -> Bool {
+        starredItems.contains { $0.uri == uri }
+    }
+
+    public func toggleStar(_ item: SpotifyMediaItem) {
+        if let idx = starredItems.firstIndex(where: { $0.uri == item.uri }) {
+            starredItems.remove(at: idx)
+        } else {
+            starredItems.insert(item, at: 0)
+        }
+        saveStarredItems()
+    }
+
+    public func toggleStar(pick: CuratedAudioPick) {
+        let uri = pick.spotifyURI ?? "triflow:pick:\(pick.id)"
+        let item = SpotifyMediaItem(
+            id: pick.id,
+            uri: uri,
+            title: pick.title,
+            subtitle: pick.artistOrCreator,
+            artworkURL: nil,
+            kind: pick.kind,
+            trackCount: nil
+        )
+        toggleStar(item)
+    }
+
+    public var sortedUserPlaylists: [SpotifyMediaItem] {
+        let starredSet = Set(starredItems.map(\.uri))
+        let pinned = userPlaylists.filter { starredSet.contains($0.uri) }
+        let rest = userPlaylists.filter { !starredSet.contains($0.uri) }
+        return pinned + rest
+    }
+
+    private func saveStarredItems() {
+        if let data = try? JSONEncoder().encode(starredItems) {
+            UserDefaults.standard.set(data, forKey: Keys.starredItems)
+        }
     }
 
     public func saveClientID(_ newClientID: String) {
@@ -616,6 +712,8 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         savedAlbums = []
         userPlaylists = []
         officialRunnaPlaylists = []
+        likedSongs = []
+        likedSongsTotal = 0
         devices = []
         statusMessage = "Disconnected from Spotify."
     }
@@ -783,6 +881,59 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         }
     }
 
+    /// Plays either a standard Spotify context URI or a starred curated Cycling album pick.
+    public func playMediaItem(_ item: SpotifyMediaItem) async {
+        if item.uri.hasPrefix("triflow:pick:") {
+            let pickID = String(item.uri.dropFirst("triflow:pick:".count))
+            if let pick = CuratedAudioPick.curatedLibrary.first(where: { $0.id == pickID }) {
+                await playCuratedPick(pick)
+                return
+            }
+        }
+        await playContext(uri: item.uri, title: item.title)
+    }
+
+    /// Plays the user's Spotify Liked Songs (`GET /v1/me/tracks`), optionally shuffled or starting at a specific track.
+    public func playLikedSongs(startingAt index: Int = 0, shuffle: Bool = false) async {
+        guard isConnected else {
+            statusMessage = SpotifyError.notConnected.localizedDescription
+            return
+        }
+        if likedSongs.isEmpty {
+            let (tracks, total) = await fetchLikedSongs()
+            likedSongs = tracks
+            likedSongsTotal = total
+        }
+        guard !likedSongs.isEmpty else {
+            statusMessage = "No Liked Songs found yet. Tap refresh or reconnect Spotify."
+            return
+        }
+        do {
+            let uris: [String]
+            var payload: [String: Any]
+            if shuffle {
+                uris = likedSongs.shuffled().map(\.uri)
+                payload = ["uris": uris]
+            } else {
+                uris = likedSongs.map(\.uri)
+                let clampedIndex = max(0, min(uris.count - 1, index))
+                payload = [
+                    "uris": uris,
+                    "offset": ["position": clampedIndex]
+                ]
+            }
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            try await sendPlayerRequest(path: "/v1/me/player/play", method: "PUT", jsonBody: body)
+            playback.isPlaying = true
+            playback.contextURI = "spotify:collection:tracks"
+            statusMessage = shuffle ? "Shuffling Liked Songs on Spotify" : "Playing Liked Songs on Spotify"
+            try? await Task.sleep(for: .milliseconds(550))
+            await refreshPlaybackState()
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
     /// Plays a curated official Runna playlist directly by its verified Spotify URI,
     /// or resolves a Cycling album via Spotify Search and starts playing it immediately.
     public func playCuratedPick(_ pick: CuratedAudioPick) async {
@@ -815,6 +966,8 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
             try await sendPlayerRequest(path: "/v1/me/player", method: "PUT", jsonBody: body)
             playback.activeDeviceID = device.id
             playback.activeDeviceName = device.name
+            playback.activeDeviceType = device.type
+            playback.activeDeviceSupportsVolume = device.supportsVolume
             if let vol = device.volumePercent { playback.volumePercent = vol }
             statusMessage = "Switched playback to \(device.name)"
             try? await Task.sleep(for: .milliseconds(450))
@@ -852,6 +1005,8 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
             if let dev = json["device"] as? [String: Any] {
                 next.activeDeviceID = dev["id"] as? String
                 next.activeDeviceName = dev["name"] as? String
+                next.activeDeviceType = dev["type"] as? String
+                next.activeDeviceSupportsVolume = (dev["supports_volume"] as? Bool) ?? false
                 if let vol = dev["volume_percent"] as? Int {
                     next.volumePercent = vol
                 }
@@ -895,7 +1050,8 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
                     name: name,
                     type: (d["type"] as? String) ?? "Device",
                     isActive: (d["is_active"] as? Bool) ?? false,
-                    volumePercent: d["volume_percent"] as? Int
+                    volumePercent: d["volume_percent"] as? Int,
+                    supportsVolume: (d["supports_volume"] as? Bool) ?? false
                 )
             }
         } catch {}
@@ -906,14 +1062,17 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         isLoadingLibrary = true
         defer { isLoadingLibrary = false }
 
-        async let albumsTask: [SpotifyMediaItem] = fetchSavedAlbums()
         async let playlistsTask: [SpotifyMediaItem] = fetchUserPlaylists()
+        async let albumsTask: [SpotifyMediaItem] = fetchSavedAlbums()
+        async let likedTask: ([SpotifyTrackItem], Int) = fetchLikedSongs()
         async let runnaTask: [SpotifyMediaItem] = fetchOfficialRunnaPlaylists()
         await refreshDevices()
 
-        let (albums, playlists, runna) = await (albumsTask, playlistsTask, runnaTask)
-        savedAlbums = albums
+        let (playlists, albums, likedResult, runna) = await (playlistsTask, albumsTask, likedTask, runnaTask)
         userPlaylists = playlists
+        savedAlbums = albums
+        likedSongs = likedResult.0
+        likedSongsTotal = likedResult.1
         if !runna.isEmpty {
             officialRunnaPlaylists = runna
         }
@@ -940,6 +1099,42 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
     }
 
     // MARK: - Internal API & PKCE Helpers
+
+    private func fetchLikedSongs() async -> ([SpotifyTrackItem], Int) {
+        do {
+            let token = try await validAccessToken()
+            var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/tracks?limit=50")!)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = json["items"] as? [[String: Any]] else { return ([], 0) }
+
+            let total = (json["total"] as? Int) ?? items.count
+            let tracks: [SpotifyTrackItem] = items.compactMap { entry in
+                guard let track = entry["track"] as? [String: Any],
+                      let id = track["id"] as? String,
+                      let uri = track["uri"] as? String,
+                      let name = track["name"] as? String else { return nil }
+                let artists = (track["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ") ?? ""
+                let albumDict = track["album"] as? [String: Any]
+                let albumName = (albumDict?["name"] as? String) ?? ""
+                let imgs = albumDict?["images"] as? [[String: Any]]
+                let artURL = ((imgs?.first(where: { (($0["width"] as? Int) ?? 0) <= 320 }) ?? imgs?.first)?["url"] as? String).flatMap(URL.init(string:))
+                return SpotifyTrackItem(
+                    id: id,
+                    uri: uri,
+                    title: name,
+                    artistName: artists,
+                    albumName: albumName,
+                    artworkURL: artURL
+                )
+            }
+            return (tracks, total)
+        } catch {
+            return ([], 0)
+        }
+    }
 
     private func fetchSavedAlbums() async -> [SpotifyMediaItem] {
         do {
