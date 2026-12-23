@@ -433,12 +433,11 @@ public final class HealthKitSyncService: ObservableObject {
             case .fair: return ("Fair", "sun.max.fill")
             case .partlyCloudy: return ("Partly Cloudy", "cloud.sun.fill")
             case .mostlyCloudy, .cloudy: return ("Cloudy", "cloud.fill")
-            case .foggy, .haze, .smoky: return ("Foggy", "cloud.fog.fill")
-            case .windy: return ("Windy", "wind")
-            case .drizzle: return ("Drizzle", "cloud.drizzle.fill")
-            case .heavyRain, .showers: return ("Rain", "cloud.rain.fill")
-            case .thunderstorms: return ("Thunderstorms", "cloud.bolt.rain.fill")
-            case .flurries, .snow, .sleet, .freezingDrizzle, .freezingRain, .mixedRainAndSleet, .mixedRainAndSnow, .mixedRainfall, .mixedSnowAndSleet, .hail:
+            case .foggy, .haze, .smoky, .dust: return ("Foggy", "cloud.fog.fill")
+            case .windy, .blustery: return ("Windy", "wind")
+            case .scatteredShowers, .showers: return ("Rain", "cloud.rain.fill")
+            case .thunderstorms, .tropicalStorm, .hurricane, .tornado: return ("Storms", "cloud.bolt.rain.fill")
+            case .snow, .sleet, .hail, .freezingDrizzle, .freezingRain, .mixedRainAndHail, .mixedRainAndSleet, .mixedRainAndSnow:
                 return ("Snow / Mix", "cloud.snow.fill")
             default: return ("Outdoor", "cloud.sun.fill")
             }
