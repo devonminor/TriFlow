@@ -206,11 +206,12 @@ public struct TriathlonDashboardView: View {
                             .background(Color.yellow, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("PRIORITY \(nextRace.priority) RACE • \(nextRace.date.formatted(.dateTime.month(.abbreviated).day().year()).uppercased())")
+                            Text("\(nextRace.priority)-RACE • \(nextRace.date.formatted(.dateTime.month(.abbreviated).day().year()).uppercased())")
                                 .font(.system(size: 10, weight: .black))
                                 .tracking(0.8)
                                 .foregroundStyle(.yellow)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                             Text(nextRace.name)
                                 .font(.headline.bold())
                                 .foregroundStyle(.white)
