@@ -60,6 +60,7 @@ public struct TrainingCalendarCard: View {
     }
 
     @State private var showAddRaceSheet = false
+    @State private var selectedRaceForPlanner: ScheduledRace? = nil
 
     private var racesByDay: [String: [ScheduledRace]] {
         Dictionary(grouping: store.scheduledRaces) { $0.dayKey }
@@ -107,7 +108,7 @@ public struct TrainingCalendarCard: View {
                         ForEach(stripRaces) { race in
                             let days = race.daysUntil()
                             Button {
-                                onSelectDayKey(race.dayKey)
+                                selectedRaceForPlanner = race
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: race.category.systemImage)
@@ -246,6 +247,13 @@ public struct TrainingCalendarCard: View {
                 .environmentObject(store)
                 #if os(macOS)
                 .frame(minWidth: 440, minHeight: 500)
+                #endif
+        }
+        .sheet(item: $selectedRaceForPlanner) { race in
+            RacePlannerSheet(race: race)
+                .environmentObject(store)
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 600)
                 #endif
         }
     }
@@ -392,6 +400,7 @@ public struct CalendarDayDetailSheet: View {
     @State private var statusNote: String = ""
     @State private var showAddWorkoutSheet = false
     @State private var showAddRaceSheet = false
+    @State private var selectedRaceForPlanner: ScheduledRace? = nil
     #if os(iOS)
     @State private var previewWorkoutPlan: WorkoutPlan? = nil
     @State private var showWorkoutPreview: Bool = false
@@ -496,8 +505,21 @@ public struct CalendarDayDetailSheet: View {
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
-                                    HStack {
+                                    HStack(spacing: 10) {
+                                        Button {
+                                            selectedRaceForPlanner = race
+                                        } label: {
+                                            Label("Edit Race", systemImage: "pencil")
+                                                .font(.caption.bold())
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(Color.yellow, in: Capsule())
+                                                .foregroundStyle(.black)
+                                        }
+                                        .buttonStyle(.plain)
+
                                         Spacer()
+
                                         Button(role: .destructive) {
                                             store.deleteScheduledRace(id: race.id)
                                         } label: {
@@ -718,6 +740,13 @@ public struct CalendarDayDetailSheet: View {
                     .environmentObject(store)
                     #if os(macOS)
                     .frame(minWidth: 440, minHeight: 520)
+                    #endif
+            }
+            .sheet(item: $selectedRaceForPlanner) { race in
+                RacePlannerSheet(race: race)
+                    .environmentObject(store)
+                    #if os(macOS)
+                    .frame(minWidth: 480, minHeight: 620)
                     #endif
             }
         }
@@ -1054,11 +1083,21 @@ public struct ScheduleRaceSheet: View {
 
                 Section("Goals & Details (Optional)") {
                     TextField("Location (e.g., New York, NY)", text: $location)
-                    TextField("Goal Time (e.g., Sub 2:30:00)", text: $goalTime)
+                    TextField("Goal Time (e.g., Sub 2:00:00)", text: $goalTime)
+                    if let pace = category.targetPaceLabel(goalTime: goalTime, unitSystem: store.settings.unitSystem) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "speedometer")
+                                .foregroundStyle(.yellow)
+                            Text("Target Pace: \(pace)")
+                                .font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(.yellow)
+                        }
+                    }
                     TextField("Course notes, taper reminders, nutrition plan", text: $notes, axis: .vertical)
                         .lineLimit(2...4)
                 }
             }
+            .preferredColorScheme(.dark)
             .navigationTitle("Schedule Race")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -1087,6 +1126,325 @@ public struct ScheduleRaceSheet: View {
                 }
             }
         }
+    }
+}
+
+/// Dedicated Race Planner opened whenever an athlete taps any scheduled race:
+/// - Gold countdown hero with days/weeks remaining, current training phase, and auto-calculated target pace
+/// - Full inline editing of race name, date, distance/category (5K, 10K, Half Marathon, Marathon, Triathlon, etc.), priority, location, goal time & notes
+/// - Interactive Race Prep Checklist with custom item creation
+/// - Quick actions to add another race or delete this race
+public struct RacePlannerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: TriFlowStore
+
+    private let originalRace: ScheduledRace
+
+    @State private var name: String
+    @State private var raceDate: Date
+    @State private var category: RaceCategory
+    @State private var priority: String
+    @State private var location: String
+    @State private var goalTime: String
+    @State private var notes: String
+    @State private var checklist: [RaceChecklistItem]
+    @State private var newChecklistItem: String = ""
+    @State private var showAddAnotherRace: Bool = false
+    @State private var showDeleteConfirm: Bool = false
+
+    public init(race: ScheduledRace) {
+        self.originalRace = race
+        self._name = State(initialValue: race.name)
+        self._raceDate = State(initialValue: race.date)
+        self._category = State(initialValue: race.category)
+        self._priority = State(initialValue: race.priority)
+        self._location = State(initialValue: race.location)
+        self._goalTime = State(initialValue: race.goalTime)
+        self._notes = State(initialValue: race.notes)
+        self._checklist = State(initialValue: race.effectiveChecklist)
+    }
+
+    private var draftRace: ScheduledRace {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ScheduledRace(
+            id: originalRace.id,
+            dayKey: CalendarDayKey.key(for: raceDate),
+            name: trimmedName.isEmpty ? category.rawValue : trimmedName,
+            category: category,
+            priority: priority,
+            location: location.trimmingCharacters(in: .whitespacesAndNewlines),
+            goalTime: goalTime.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            checklist: checklist
+        )
+    }
+
+    private var daysRemaining: Int {
+        draftRace.daysUntil()
+    }
+
+    private var completedChecklistCount: Int {
+        checklist.filter(\.isDone).count
+    }
+
+    private var computedTargetPace: String? {
+        category.targetPaceLabel(goalTime: goalTime, unitSystem: store.settings.unitSystem)
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                // Hero Countdown & Phase Card
+                Section {
+                    raceHeroCard
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
+
+                // Editable Race Details
+                Section("Race Details") {
+                    TextField("Race Name", text: $name)
+                    DatePicker("Race Date", selection: $raceDate, displayedComponents: .date)
+                    Picker("Race Type", selection: $category) {
+                        ForEach(RaceCategory.allCases) { cat in
+                            Text(cat.rawValue).tag(cat)
+                        }
+                    }
+                    Picker("Priority", selection: $priority) {
+                        Text("A Race (Peak Target)").tag("A")
+                        Text("B Race (Tune-Up)").tag("B")
+                        Text("C Race (Training)").tag("C")
+                    }
+                    TextField("Location (e.g., Brooklyn, NY)", text: $location)
+                    TextField("Goal Time (e.g., Sub 2:00:00)", text: $goalTime)
+
+                    if let pace = computedTargetPace {
+                        HStack(spacing: 8) {
+                            Image(systemName: "speedometer")
+                                .foregroundStyle(.yellow)
+                            Text("Target Pace")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(pace)
+                                .font(.subheadline.bold().monospacedDigit())
+                                .foregroundStyle(.yellow)
+                        }
+                    }
+                }
+
+                // Strategy, Pacing & Nutrition Notes
+                Section("Strategy, Pacing & Nutrition") {
+                    TextField(
+                        "Course profile, pacing splits, taper reminders, race-day fuel...",
+                        text: $notes,
+                        axis: .vertical
+                    )
+                    .lineLimit(3...6)
+                }
+
+                // Interactive Race Prep Checklist
+                Section {
+                    ForEach($checklist) { $item in
+                        HStack(spacing: 12) {
+                            Button {
+                                withAnimation(.spring(response: 0.22)) {
+                                    item.isDone.toggle()
+                                }
+                            } label: {
+                                Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(item.isDone ? TriTheme.runEmerald : .secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(item.title)
+                                .font(.subheadline)
+                                .strikethrough(item.isDone)
+                                .foregroundStyle(item.isDone ? .secondary : .primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.22)) {
+                                        item.isDone.toggle()
+                                    }
+                                }
+
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    checklist.removeAll { $0.id == item.id }
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary.opacity(0.6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        TextField("Add prep item...", text: $newChecklistItem)
+                            .onSubmit { addChecklistItem() }
+                        Button {
+                            addChecklistItem()
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.yellow)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(newChecklistItem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                } header: {
+                    HStack {
+                        Text("Race Prep Checklist")
+                        Spacer()
+                        Text("\(completedChecklistCount)/\(checklist.count)")
+                            .font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(completedChecklistCount == checklist.count && !checklist.isEmpty ? TriTheme.runEmerald : .yellow)
+                    }
+                }
+
+                // Manage Race Actions
+                Section("Manage") {
+                    Button {
+                        showAddAnotherRace = true
+                    } label: {
+                        Label("Add Another Race", systemImage: "flag.checkered.2.crossed")
+                            .foregroundStyle(TriTheme.electricCyan)
+                    }
+
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("Delete Race", systemImage: "trash")
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .navigationTitle("Race Planner")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let updated = draftRace
+                        store.updateScheduledRace(updated)
+                        store.showToast("Updated \(updated.name)")
+                        dismiss()
+                    }
+                    .bold()
+                    .foregroundStyle(.yellow)
+                }
+            }
+            .sheet(isPresented: $showAddAnotherRace) {
+                ScheduleRaceSheet()
+                    .environmentObject(store)
+                    #if os(macOS)
+                    .frame(minWidth: 440, minHeight: 520)
+                    #endif
+            }
+            .confirmationDialog(
+                "Delete \(draftRace.name)?",
+                isPresented: $showDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Delete Race", role: .destructive) {
+                    store.deleteScheduledRace(id: originalRace.id)
+                    store.showToast("Removed \(draftRace.name)")
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes the race from your training calendar and countdown.")
+            }
+        }
+    }
+
+    private var raceHeroCard: some View {
+        let days = daysRemaining
+        let weeks = max(0, days / 7)
+        let phase = draftRace.trainingPhaseLabel()
+
+        return TriGlassCard(accent: .yellow) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Label(
+                        "PRIORITY \(priority) • \(category.shortLabel.uppercased())",
+                        systemImage: category.systemImage
+                    )
+                    .font(.caption2.bold())
+                    .tracking(0.8)
+                    .foregroundStyle(.yellow)
+                    .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    Text(phase.uppercased())
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.yellow.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.yellow)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                Text(draftRace.name)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(days > 0 ? "\(days)" : (days == 0 ? "TODAY" : "DONE"))
+                            .font(.system(size: 30, weight: .heavy, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.yellow)
+                        Text(days > 0 ? "DAYS • \(weeks) WKS" : (days == 0 ? "RACE DAY!" : "COMPLETED"))
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(raceDate.formatted(.dateTime.month(.abbreviated).day().year()))
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                        if !draftRace.location.isEmpty {
+                            Text(draftRace.location)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        if let pace = computedTargetPace {
+                            Text("Target: \(pace)")
+                                .font(.caption2.bold().monospacedDigit())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(TriTheme.runEmerald.opacity(0.18), in: Capsule())
+                                .foregroundStyle(TriTheme.runEmerald)
+                        } else if !draftRace.goalTime.isEmpty {
+                            Text("Goal: \(draftRace.goalTime)")
+                                .font(.caption2.bold())
+                                .foregroundStyle(TriTheme.electricCyan)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func addChecklistItem() {
+        let trimmed = newChecklistItem.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        withAnimation(.spring(response: 0.25)) {
+            checklist.append(RaceChecklistItem(title: trimmed, isDone: false))
+        }
+        newChecklistItem = ""
     }
 }
 

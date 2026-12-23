@@ -618,6 +618,41 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(decoded.id, rec.id)
         XCTAssertEqual(decoded.summary, "Scheduled 2 workouts")
     }
+
+    func testSplitRunningRaceCategoriesAndTargetPace() throws {
+        // Verify 5K, 10K, Half Marathon, and Marathon are distinct selectable categories
+        let all = RaceCategory.allCases
+        XCTAssertTrue(all.contains(.run5K))
+        XCTAssertTrue(all.contains(.run10K))
+        XCTAssertTrue(all.contains(.halfMarathon))
+        XCTAssertTrue(all.contains(.marathon))
+
+        // Verify target pace math for imperial & metric
+        XCTAssertEqual(RaceCategory.halfMarathon.targetPaceLabel(goalTime: "Sub 2:00:00", unitSystem: .imperial), "9:09 /mi")
+        XCTAssertEqual(RaceCategory.halfMarathon.targetPaceLabel(goalTime: "2:00:00", unitSystem: .metric), "5:41 /km")
+        XCTAssertEqual(RaceCategory.run5K.targetPaceLabel(goalTime: "25:00", unitSystem: .metric), "5:00 /km")
+        XCTAssertEqual(RaceCategory.marathon.targetPaceLabel(goalTime: "3:30:00", unitSystem: .imperial), "8:01 /mi")
+
+        // Backwards-compatible decoding for legacy combined running race label
+        let legacyJSON = Data(#""Running Race (5K / 10K / Half / Marathon)""#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(RaceCategory.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy, .halfMarathon)
+
+        // ScheduledRace default checklist and training phase label
+        let race = ScheduledRace(
+            dayKey: "2027-04-25",
+            name: "NYCRuns Half Marathon",
+            category: .halfMarathon,
+            priority: "A",
+            location: "Brooklyn, NY",
+            goalTime: "Sub 2:00:00"
+        )
+        XCTAssertEqual(race.effectiveChecklist.count, RaceChecklistItem.defaultItems.count)
+        let ref = CalendarDayKey.date(from: "2026-12-23")!
+        XCTAssertEqual(race.trainingPhaseLabel(from: ref), "Base Build")
+        let taperRef = CalendarDayKey.date(from: "2027-04-12")!
+        XCTAssertEqual(race.trainingPhaseLabel(from: taperRef), "Taper")
+    }
 }
 
 

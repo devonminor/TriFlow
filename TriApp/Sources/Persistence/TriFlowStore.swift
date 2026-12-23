@@ -280,6 +280,15 @@ public final class TriFlowStore: ObservableObject {
         scheduledRaces.sort { $0.dayKey < $1.dayKey }
     }
 
+    public func updateScheduledRace(_ race: ScheduledRace) {
+        if let idx = scheduledRaces.firstIndex(where: { $0.id == race.id }) {
+            scheduledRaces[idx] = race
+        } else {
+            scheduledRaces.append(race)
+        }
+        scheduledRaces.sort { $0.dayKey < $1.dayKey }
+    }
+
     public func deleteScheduledRace(id: UUID) {
         scheduledRaces.removeAll { $0.id == id }
     }

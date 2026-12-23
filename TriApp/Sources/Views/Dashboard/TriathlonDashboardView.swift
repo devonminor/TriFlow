@@ -19,6 +19,7 @@ public struct TriathlonDashboardView: View {
 
     @State private var selectedDisciplineFilter: TrainingDiscipline? = nil
     @State private var showAddRaceSheet = false
+    @State private var selectedRaceForPlanner: ScheduledRace? = nil
     @State private var showWeeklyBreakdown = false
     @State private var selectedActivity: MultiSportSession? = nil
     @State private var selectedDayKey: CalendarDaySelection? = nil
@@ -145,6 +146,13 @@ public struct TriathlonDashboardView: View {
                 .frame(minWidth: 440, minHeight: 520)
                 #endif
         }
+        .sheet(item: $selectedRaceForPlanner) { race in
+            RacePlannerSheet(race: race)
+                .environmentObject(store)
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 600)
+                #endif
+        }
         .sheet(item: $selectedDayKey) { selection in
             let daySessions = allSessions.filter { CalendarDayKey.key(for: $0.startDate) == selection.id }
             CalendarDayDetailSheet(
@@ -194,7 +202,7 @@ public struct TriathlonDashboardView: View {
         if let nextRace = store.upcomingRaces.first {
             let days = max(0, nextRace.daysUntil())
             Button {
-                selectedDayKey = CalendarDaySelection(id: nextRace.dayKey)
+                selectedRaceForPlanner = nextRace
             } label: {
                 TriGlassCard(accent: .yellow) {
                     HStack(spacing: 14) {

@@ -221,6 +221,45 @@ public enum RaceCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         }
     }
 
+    public var runningDistanceKilometers: Double? {
+        switch self {
+        case .run5K: return 5.0
+        case .run10K: return 10.0
+        case .halfMarathon: return 21.0975
+        case .marathon: return 42.195
+        default: return nil
+        }
+    }
+
+    /// Parses common goal-time strings (e.g. "Sub 2:00:00", "1:55:00", "24:30") and computes target pace for 5K/10K/Half/Marathon.
+    public func targetPaceLabel(goalTime: String, unitSystem: UnitSystem) -> String? {
+        guard let distKm = runningDistanceKilometers else { return nil }
+        let cleaned = goalTime.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let digitsAndColons = cleaned.filter { $0.isNumber || $0 == ":" }
+        let parts = digitsAndColons.split(separator: ":").compactMap { Int($0) }
+        let totalSeconds: Double
+        if parts.count == 3 {
+            totalSeconds = Double(parts[0] * 3600 + parts[1] * 60 + parts[2])
+        } else if parts.count == 2 {
+            // For Marathon/Half Marathon, "2:00" means 2h 00m; for 5K/10K, "24:30" means 24m 30s
+            if (self == .halfMarathon || self == .marathon) && parts[0] <= 7 {
+                totalSeconds = Double(parts[0] * 3600 + parts[1] * 60)
+            } else {
+                totalSeconds = Double(parts[0] * 60 + parts[1])
+            }
+        } else {
+            return nil
+        }
+        guard totalSeconds >= 600 && totalSeconds <= 36000 else { return nil }
+        let distUnits = unitSystem == .imperial ? (distKm / 1.609344) : distKm
+        let secPerUnit = Int((totalSeconds / distUnits).rounded())
+        let m = secPerUnit / 60
+        let s = secPerUnit % 60
+        let suffix = unitSystem == .imperial ? "/mi" : "/km"
+        return String(format: "%d:%02d %@", m, s, suffix)
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
@@ -238,6 +277,27 @@ public enum RaceCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
+/// A checkable race-preparation item stored inside `ScheduledRace`.
+public struct RaceChecklistItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var isDone: Bool
+
+    public init(id: UUID = UUID(), title: String, isDone: Bool = false) {
+        self.id = id
+        self.title = title
+        self.isDone = isDone
+    }
+
+    public static let defaultItems: [RaceChecklistItem] = [
+        RaceChecklistItem(title: "Confirm race registration & corral"),
+        RaceChecklistItem(title: "Plan peak build & taper weeks"),
+        RaceChecklistItem(title: "Test race-day nutrition & hydration"),
+        RaceChecklistItem(title: "Bib & packet pickup"),
+        RaceChecklistItem(title: "Prep race shoes, kit & Apple Watch")
+    ]
+}
+
 /// An upcoming (or completed) target race on the athlete's calendar, e.g. April 25, 2027.
 public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
@@ -248,6 +308,7 @@ public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
     public var location: String
     public var goalTime: String
     public var notes: String
+    public var checklist: [RaceChecklistItem]?
 
     public init(
         id: UUID = UUID(),
@@ -257,7 +318,8 @@ public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
         priority: String = "A",
         location: String = "",
         goalTime: String = "",
-        notes: String = ""
+        notes: String = "",
+        checklist: [RaceChecklistItem]? = nil
     ) {
         self.id = id
         self.dayKey = dayKey
@@ -267,16 +329,33 @@ public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
         self.location = location
         self.goalTime = goalTime
         self.notes = notes
+        self.checklist = checklist
     }
 
     public var date: Date {
         CalendarDayKey.date(from: dayKey) ?? Date()
     }
 
+    public var effectiveChecklist: [RaceChecklistItem] {
+        if let checklist, !checklist.isEmpty { return checklist }
+        return RaceChecklistItem.defaultItems
+    }
+
     public func daysUntil(from referenceDate: Date = Date(), calendar: Calendar = .current) -> Int {
         let startRef = calendar.startOfDay(for: referenceDate)
         let startRace = calendar.startOfDay(for: date)
         return calendar.dateComponents([.day], from: startRef, to: startRace).day ?? 0
+    }
+
+    public func trainingPhaseLabel(from referenceDate: Date = Date()) -> String {
+        let days = daysUntil(from: referenceDate)
+        if days < 0 { return "Completed" }
+        if days == 0 { return "Race Day!" }
+        if days <= 7 { return "Race Week" }
+        if days <= 21 { return "Taper" }
+        if days <= 49 { return "Peak Phase" }
+        if days <= 98 { return "Build Phase" }
+        return "Base Build"
     }
 }
 
