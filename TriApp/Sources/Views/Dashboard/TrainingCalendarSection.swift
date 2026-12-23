@@ -18,6 +18,7 @@ public struct TrainingCalendarCard: View {
     let onSelectCompletedSession: (MultiSportSession) -> Void
     let onSelectDayKey: (String) -> Void
     let onOpenAISchedule: () -> Void
+    var showPrimaryRaceInStrip: Bool = true
 
     @State private var displayedMonthStart: Date = {
         let cal = Calendar.current
@@ -63,6 +64,10 @@ public struct TrainingCalendarCard: View {
         Dictionary(grouping: store.scheduledRaces) { $0.dayKey }
     }
 
+    private var stripRaces: [ScheduledRace] {
+        showPrimaryRaceInStrip ? store.upcomingRaces : Array(store.upcomingRaces.dropFirst())
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -94,11 +99,11 @@ public struct TrainingCalendarCard: View {
                 .buttonStyle(.plain)
             }
 
-            // Upcoming Scheduled Race Countdown Strip (if any races are scheduled)
-            if !store.upcomingRaces.isEmpty {
+            // Upcoming Scheduled Race Countdown Strip (excludes primary race when shown above the calendar)
+            if !stripRaces.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(store.upcomingRaces) { race in
+                        ForEach(stripRaces) { race in
                             let days = race.daysUntil()
                             Button {
                                 onSelectDayKey(race.dayKey)

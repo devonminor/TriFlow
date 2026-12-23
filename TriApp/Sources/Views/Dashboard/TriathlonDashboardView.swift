@@ -8,10 +8,10 @@ private struct CalendarDaySelection: Identifiable {
     let id: String
 }
 
-/// Flagship Triathlon Multi-Sport Hub showing all 4 disciplines (Strength, Swim, Run, Bike),
-/// interactive past/future Training Calendar with Missed-Day reasons & External AI scheduling,
-/// Apple Health workout ingestion, Quick Log with Effort Score & active calories,
-/// and 1-tap launch into the Wahoo KICKR CORE II Smart Trainer.
+/// Option D Calendar-First Command Center for Training:
+/// leads with the upcoming Race Countdown Hero (or quick Add Race bar), interactive Month Calendar,
+/// zero-guilt off-day / next-up agenda banner, 2-tap Log Activity & Start Ride actions,
+/// filterable Recent Activity feed, and a collapsed-by-default Weekly Breakdown drawer.
 public struct TriathlonDashboardView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var store: TriFlowStore
@@ -19,6 +19,9 @@ public struct TriathlonDashboardView: View {
 
     @State private var selectedDisciplineFilter: TrainingDiscipline? = nil
     @State private var quickLogDiscipline: TrainingDiscipline? = nil
+    @State private var showQuickLogPicker = false
+    @State private var showAddRaceSheet = false
+    @State private var showWeeklyBreakdown = false
     @State private var selectedActivity: MultiSportSession? = nil
     @State private var selectedDayKey: CalendarDaySelection? = nil
     @State private var showAIScheduleSheet = false
@@ -69,8 +72,8 @@ public struct TriathlonDashboardView: View {
         allSessions.filter { $0.startDate >= startOfCurrentWeek }
     }
 
-    private var totalWeeklyGoal: Int {
-        store.settings.weeklyTargets.totalActiveWeeklyGoal
+    private var totalWeeklyMinutes: Int {
+        Int((thisWeekSessions.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
     }
 
     private func countThisWeek(for discipline: TrainingDiscipline) -> Int {
@@ -84,34 +87,42 @@ public struct TriathlonDashboardView: View {
         return Int((secs / 60.0).rounded())
     }
 
-    private var recommendedNextDiscipline: TrainingDiscipline {
-        let order: [TrainingDiscipline] = TrainingDiscipline.coreTriathlon
-        return order.max { a, b in
-            let remA = a.weeklyTarget(from: store.settings.weeklyTargets) - countThisWeek(for: a)
-            let remB = b.weeklyTarget(from: store.settings.weeklyTargets) - countThisWeek(for: b)
-            return remA < remB
-        } ?? .cycling
+    private var todayKey: String {
+        CalendarDayKey.key(for: Date())
+    }
+
+    private var upcomingOffDays: [CalendarDayStatus] {
+        let endKey = CalendarDayKey.key(for: Calendar.current.date(byAdding: .day, value: 14, to: Date()) ?? Date())
+        return store.calendarDayStatuses.values
+            .filter { $0.dayKey >= todayKey && $0.dayKey <= endKey }
+            .sorted { $0.dayKey < $1.dayKey }
+    }
+
+    private var nextScheduledWorkout: ScheduledWorkout? {
+        store.scheduledWorkouts
+            .filter { !$0.isCompleted && $0.dayKey >= todayKey }
+            .sorted { $0.dayKey < $1.dayKey }
+            .first
     }
 
     public var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 24) {
-                headerCard
-                disciplinesGrid
-                if !store.settings.weeklyTargets.enabledSupportDisciplines.isEmpty {
-                    recoverySupportSection
-                }
+            VStack(alignment: .leading, spacing: 18) {
+                raceAndAthleteHeader
                 TrainingCalendarCard(
                     completedSessions: allSessions,
                     onSelectCompletedSession: { selectedActivity = $0 },
                     onSelectDayKey: { selectedDayKey = CalendarDaySelection(id: $0) },
-                    onOpenAISchedule: { showAIScheduleSheet = true }
+                    onOpenAISchedule: { showAIScheduleSheet = true },
+                    showPrimaryRaceInStrip: false
                 )
-                nextUpRecommendationCard
+                calendarAgendaBanner
+                quickActionRow
                 recentActivitySection
+                collapsibleWeeklyBreakdown
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 16)
+            .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
         }
         .background(TriTheme.heroBackground)
@@ -129,6 +140,31 @@ public struct TriathlonDashboardView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showQuickLogPicker) {
+            QuickLogDisciplinePickerSheet(
+                enabledSupport: store.settings.weeklyTargets.enabledSupportDisciplines,
+                onSelectDiscipline: { discipline in
+                    showQuickLogPicker = false
+                    if discipline == .cycling {
+                        store.selectedTab = .ride
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            quickLogDiscipline = discipline
+                        }
+                    }
+                }
+            )
+            #if os(macOS)
+            .frame(minWidth: 420, minHeight: 480)
+            #endif
+        }
+        .sheet(isPresented: $showAddRaceSheet) {
+            ScheduleRaceSheet()
+                .environmentObject(store)
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 520)
+                #endif
         }
         .sheet(item: $quickLogDiscipline) { discipline in
             QuickLogSessionSheet(discipline: discipline)
@@ -176,56 +212,247 @@ public struct TriathlonDashboardView: View {
         }
     }
 
-    // MARK: - Weekly Overview Hero Card
+    // MARK: - Option D Top Bar: Race Countdown & Compact Athlete Strip
 
-    private var headerCard: some View {
-        let done = thisWeekSessions.count
-        let progress = min(1.0, Double(done) / Double(totalWeeklyGoal))
-        let greeting = store.settings.greetingName.isEmpty ? "This Week" : "\(store.settings.greetingName)'s Week"
+    @ViewBuilder
+    private var raceAndAthleteHeader: some View {
+        if let nextRace = store.upcomingRaces.first {
+            let days = max(0, nextRace.daysUntil())
+            Button {
+                selectedDayKey = CalendarDaySelection(id: nextRace.dayKey)
+            } label: {
+                TriGlassCard(accent: .yellow) {
+                    HStack(spacing: 14) {
+                        Image(systemName: nextRace.category.systemImage)
+                            .font(.title3.bold())
+                            .foregroundStyle(.black)
+                            .frame(width: 44, height: 44)
+                            .background(Color.yellow, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-        return TriGlassCard(accent: TriTheme.electricCyan) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("TRIATHLON HUB")
-                        .font(.caption2.bold())
-                        .tracking(1.3)
-                        .foregroundStyle(TriTheme.electricCyan)
-                    Text(greeting)
-                        .font(.system(size: 24, weight: .heavy, design: .rounded))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Text("\(done) of \(totalWeeklyGoal) sessions this week")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("PRIORITY \(nextRace.priority) RACE • \(nextRace.date.formatted(.dateTime.month(.abbreviated).day().year()).uppercased())")
+                                .font(.system(size: 10, weight: .black))
+                                .tracking(0.8)
+                                .foregroundStyle(.yellow)
+                                .lineLimit(1)
+                            Text(nextRace.name)
+                                .font(.headline.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            HStack(spacing: 8) {
+                                Text("\(store.settings.ftpWatts)W FTP")
+                                Text("•")
+                                Text("\(Int(units.formatWeight(kilograms: store.settings.weightKg).rounded())) \(units.weightSymbol)")
+                            }
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                        }
 
-                    HStack(spacing: 8) {
-                        statPill(icon: "bolt.fill", text: "\(store.settings.ftpWatts)W FTP", color: TriTheme.electricCyan)
-                        statPill(icon: "scalemass.fill", text: "\(Int(units.formatWeight(kilograms: store.settings.weightKg).rounded())) \(units.weightSymbol)", color: .white.opacity(0.85))
+                        Spacer(minLength: 4)
+
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text("\(days)")
+                                .font(.system(size: 26, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.yellow)
+                            Text(days == 1 ? "DAY" : "DAYS")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 8) {
+                statPill(icon: "bolt.fill", text: "\(store.settings.ftpWatts)W FTP", color: TriTheme.electricCyan)
+                statPill(icon: "scalemass.fill", text: "\(Int(units.formatWeight(kilograms: store.settings.weightKg).rounded())) \(units.weightSymbol)", color: .white.opacity(0.85))
+                Spacer()
+                Button {
+                    showAddRaceSheet = true
+                } label: {
+                    Label("Add Race", systemImage: "flag.checkered")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Color.yellow.opacity(0.20), in: Capsule())
+                        .foregroundStyle(.yellow)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
 
-                Spacer(minLength: 8)
+    // MARK: - Upcoming Status / Planned Workout Banner (Zero-Guilt Context)
 
-                ZStack {
-                    Circle()
-                        .stroke(Color.white.opacity(0.12), lineWidth: 8)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(TriTheme.brandGradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    VStack(spacing: 0) {
-                        Text("\(Int((progress * 100).rounded()))%")
-                            .font(.system(size: 18, weight: .heavy, design: .rounded))
-                            .monospacedDigit()
-                        Text("GOAL")
-                            .font(.system(size: 9, weight: .bold))
+    @ViewBuilder
+    private var calendarAgendaBanner: some View {
+        if let upcomingOff = upcomingOffDays.first, upcomingOff.dayKey == todayKey || nextScheduledWorkout == nil || upcomingOff.dayKey < (nextScheduledWorkout?.dayKey ?? "9999") {
+            let color = upcomingOff.primaryReason.map { bannerColorFromHex($0.badgeHexColor) } ?? TriTheme.electricCyan
+            Button {
+                selectedDayKey = CalendarDaySelection(id: upcomingOff.dayKey)
+            } label: {
+                TriGlassCard(accent: color) {
+                    HStack(spacing: 12) {
+                        Image(systemName: upcomingOff.primaryReason?.systemImage ?? "calendar")
+                            .font(.headline)
+                            .foregroundStyle(color)
+                            .frame(width: 36, height: 36)
+                            .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(upcomingOff.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()).uppercased()) • PLANNED OFF")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(color)
+                            Text(upcomingOff.summaryLabel)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if !upcomingOff.note.isEmpty {
+                                Text(upcomingOff.note)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+        } else if let nextWorkout = nextScheduledWorkout {
+            let color = TriTheme.color(for: nextWorkout.discipline)
+            TriGlassCard(accent: color) {
+                HStack(spacing: 12) {
+                    Image(systemName: nextWorkout.discipline.systemImage)
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .frame(width: 38, height: 38)
+                        .background(color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("UP NEXT • \(nextWorkout.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()).uppercased())")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(color)
+                        Text(nextWorkout.title)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Text("\(nextWorkout.plannedDurationMinutes) min\(nextWorkout.targetPowerWatts.map { " • \($0)W ERG" } ?? "") • \(nextWorkout.sourceAI)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if nextWorkout.discipline == .cycling {
+                        Button("KICKR") {
+                            store.launchScheduledCyclingWorkout(nextWorkout)
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(color, in: Capsule())
+                        .foregroundStyle(.black)
+                        .buttonStyle(.plain)
+                    } else {
+                        Button("View") {
+                            selectedDayKey = CalendarDaySelection(id: nextWorkout.dayKey)
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(color.opacity(0.22), in: Capsule())
+                        .foregroundStyle(color)
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Primary 2-Button Action Row (+ Log Activity & Start Ride)
+
+    private var quickActionRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                showQuickLogPicker = true
+            } label: {
+                Label("Log Activity", systemImage: "plus.circle.fill")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(TriTheme.electricCyan, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(.black)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                store.selectedTab = .ride
+            } label: {
+                Label("Start Ride", systemImage: "bicycle")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TriTheme.electricCyan.opacity(0.45), lineWidth: 1))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Collapsible Weekly Breakdown (Hidden by Default — Zero Travel-Week Guilt)
+
+    private var collapsibleWeeklyBreakdown: some View {
+        let hrs = totalWeeklyMinutes / 60
+        let remMins = totalWeeklyMinutes % 60
+        let timeLabel = hrs > 0 ? "\(hrs)h \(remMins)m" : "\(remMins)m"
+
+        return TriGlassCard {
+            VStack(alignment: .leading, spacing: 14) {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        showWeeklyBreakdown.toggle()
+                    }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("THIS WEEK'S BREAKDOWN")
+                                .font(.caption2.bold())
+                                .tracking(1.1)
+                                .foregroundStyle(.secondary)
+                            Text("\(thisWeekSessions.count) session\(thisWeekSessions.count == 1 ? "" : "s") • \(timeLabel) logged")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.white)
+                        }
+                        Spacer()
+                        Image(systemName: showWeeklyBreakdown ? "chevron.up" : "chevron.down")
+                            .font(.caption.bold())
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 72, height: 72)
+                .buttonStyle(.plain)
+
+                if showWeeklyBreakdown {
+                    disciplinesGrid
+                    if !store.settings.weeklyTargets.enabledSupportDisciplines.isEmpty {
+                        recoverySupportSection
+                    }
+                }
             }
         }
+    }
+
+    private func bannerColorFromHex(_ hex: String) -> Color {
+        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("#") { cleaned.removeFirst() }
+        var rgb: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&rgb)
+        return Color(
+            red: Double((rgb >> 16) & 0xFF) / 255.0,
+            green: Double((rgb >> 8) & 0xFF) / 255.0,
+            blue: Double(rgb & 0xFF) / 255.0
+        )
     }
 
     private func statPill(icon: String, text: String, color: Color) -> some View {
@@ -239,16 +466,16 @@ public struct TriathlonDashboardView: View {
         .background(Color.white.opacity(0.08), in: Capsule())
     }
 
-    // MARK: - 4-Discipline Triathlon Grid
+    // MARK: - 4-Discipline Triathlon Grid (Shown Inside Collapsible Drawer)
 
     private var disciplinesGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("DISCIPLINES")
-                    .font(.caption.bold())
-                    .tracking(1.2)
+                Text("CORE TRIATHLON")
+                    .font(.caption2.bold())
+                    .tracking(1.1)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if selectedDisciplineFilter != nil {
@@ -258,7 +485,7 @@ public struct TriathlonDashboardView: View {
                 }
             }
 
-            LazyVGrid(columns: columns, spacing: 14) {
+            LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(TrainingDiscipline.coreTriathlon) { discipline in
                     disciplineCard(discipline)
                 }
@@ -419,59 +646,18 @@ public struct TriathlonDashboardView: View {
         }
     }
 
-    // MARK: - Next Up Smart Action Card
-
-    private var nextUpRecommendationCard: some View {
-        let next = recommendedNextDiscipline
-        let color = TriTheme.color(for: next)
-        let remaining = max(0, next.weeklyTarget(from: store.settings.weeklyTargets) - countThisWeek(for: next))
-
-        return TriGlassCard(accent: color) {
-            HStack(spacing: 14) {
-                Image(systemName: next.systemImage)
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(color, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("UP NEXT • \(next.displayName.uppercased())")
-                        .font(.caption2.bold())
-                        .tracking(1.0)
-                        .foregroundStyle(color)
-                        .lineLimit(1)
-                    Text(remaining > 0
-                         ? "\(remaining) session\(remaining == 1 ? "" : "s") left this week"
-                         : "Weekly target complete!")
-                        .font(.subheadline.bold())
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 6)
-
-                Button(next == .cycling ? "Trainer" : "Log") {
-                    if next == .cycling {
-                        store.selectedTab = .ride
-                    } else {
-                        quickLogDiscipline = next
-                    }
-                }
-                .font(.caption.bold())
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(color, in: Capsule())
-                .foregroundStyle(.black)
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
     // MARK: - Recent Multi-Sport Activity Feed
+
+    private var availableFilterDisciplines: [TrainingDiscipline] {
+        let present = Set(allSessions.map(\.discipline))
+        return TrainingDiscipline.allCases.filter { present.contains($0) }
+    }
 
     private var recentActivitySection: some View {
         let filtered = selectedDisciplineFilter == nil
             ? allSessions
             : allSessions.filter { $0.discipline == selectedDisciplineFilter }
+        let filterOptions = availableFilterDisciplines
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -487,6 +673,31 @@ public struct TriathlonDashboardView: View {
                 .foregroundStyle(TriTheme.electricCyan)
             }
 
+            if filterOptions.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        disciplineFilterChip(title: "All", icon: nil, color: TriTheme.electricCyan, isSelected: selectedDisciplineFilter == nil) {
+                            withAnimation(.spring(response: 0.25)) {
+                                selectedDisciplineFilter = nil
+                            }
+                        }
+                        ForEach(filterOptions) { discipline in
+                            disciplineFilterChip(
+                                title: discipline.displayName,
+                                icon: discipline.systemImage,
+                                color: TriTheme.color(for: discipline),
+                                isSelected: selectedDisciplineFilter == discipline
+                            ) {
+                                withAnimation(.spring(response: 0.25)) {
+                                    selectedDisciplineFilter = (selectedDisciplineFilter == discipline) ? nil : discipline
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+
             if filtered.isEmpty {
                 TriGlassCard {
                     VStack(spacing: 8) {
@@ -495,7 +706,7 @@ public struct TriathlonDashboardView: View {
                             .foregroundStyle(TriTheme.electricCyan)
                         Text("No sessions logged yet")
                             .font(.subheadline.bold())
-                        Text("Launch your Wahoo KICKR CORE II ride, log a Strength/Swim/Run session above, or sync Apple Watch workouts.")
+                        Text("Tap Log Activity or Start Ride above, or sync workouts automatically from Apple Watch.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -511,6 +722,34 @@ public struct TriathlonDashboardView: View {
                 }
             }
         }
+    }
+
+    private func disciplineFilterChip(
+        title: String,
+        icon: String?,
+        color: Color,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .bold))
+                }
+                Text(title)
+                    .font(.caption2.bold())
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+                isSelected ? color : Color.white.opacity(0.08),
+                in: Capsule()
+            )
+            .foregroundStyle(isSelected ? .black : .white.opacity(0.85))
+        }
+        .buttonStyle(.plain)
     }
 
     private func activityRow(_ session: MultiSportSession) -> some View {
@@ -1259,3 +1498,114 @@ private struct MultiSportActivityDetailSheet: View {
     }
 }
 
+// MARK: - Quick Log Discipline Picker Sheet (Option D Command Center)
+
+private struct QuickLogDisciplinePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let enabledSupport: [TrainingDiscipline]
+    let onSelectDiscipline: (TrainingDiscipline) -> Void
+
+    @State private var showAllSupport = false
+
+    private var displayedSupport: [TrainingDiscipline] {
+        if showAllSupport || enabledSupport.isEmpty {
+            return TrainingDiscipline.recoveryAndSupport
+        }
+        return enabledSupport
+    }
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("CORE TRIATHLON")
+                            .font(.caption.bold())
+                            .tracking(1.1)
+                            .foregroundStyle(.secondary)
+
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(TrainingDiscipline.coreTriathlon) { discipline in
+                                pickerTile(discipline)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("RECOVERY & SUPPORT")
+                                .font(.caption.bold())
+                                .tracking(1.1)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if !enabledSupport.isEmpty && enabledSupport.count < TrainingDiscipline.recoveryAndSupport.count {
+                                Button(showAllSupport ? "Show Enabled Only" : "Show All \(TrainingDiscipline.recoveryAndSupport.count)") {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        showAllSupport.toggle()
+                                    }
+                                }
+                                .font(.caption2.bold())
+                                .foregroundStyle(TriTheme.electricCyan)
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(displayedSupport) { discipline in
+                                pickerTile(discipline)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(TriTheme.heroBackground)
+            .preferredColorScheme(.dark)
+            .navigationTitle("Log Activity")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func pickerTile(_ discipline: TrainingDiscipline) -> some View {
+        let color = TriTheme.color(for: discipline)
+        return Button {
+            onSelectDiscipline(discipline)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: discipline.systemImage)
+                    .font(.headline)
+                    .foregroundStyle(color)
+                    .frame(width: 36, height: 36)
+                    .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(discipline.displayName)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Text(discipline == .cycling ? "Open Ride tab" : "Log session")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(color.opacity(0.32), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}

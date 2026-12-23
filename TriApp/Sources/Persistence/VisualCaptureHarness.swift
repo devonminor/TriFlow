@@ -120,7 +120,18 @@ enum VisualCaptureHarness {
 
         store.calendarDayStatuses = [
             yesterdayKey: CalendarDayStatus(dayKey: yesterdayKey, reasons: [.restDay], note: "Active recovery & stretching"),
-            plus3Key: CalendarDayStatus(dayKey: plus3Key, reasons: [.vacation, .travelWork], note: "Holiday travel & packed work flights")
+            plus3Key: CalendarDayStatus(dayKey: plus3Key, reasons: [.vacation, .travelWork], note: "Out of town — no gym access")
+        ]
+        store.scheduledRaces = [
+            ScheduledRace(
+                dayKey: "2027-04-25",
+                name: "Spring Target Race",
+                category: .olympicTri,
+                priority: "A",
+                location: "Brooklyn, NY",
+                goalTime: "2:25:00",
+                notes: "A-priority target race!"
+            )
         ]
         store.scheduledWorkouts = [
             ScheduledWorkout(
