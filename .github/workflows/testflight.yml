@@ -37,6 +37,75 @@ jobs:
           fi
           chmod 600 "$KEY_PATH"
 
+      - name: Prune Stale CI Development Certificates
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time, urllib.request, urllib.error
+
+          key_id = os.environ["ASC_KEY_ID"]
+          issuer_id = os.environ["ASC_ISSUER_ID"]
+          key_path = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{key_id}.p8")
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+          def der_to_raw_es256(der: bytes) -> bytes:
+              # ASN.1 SEQUENCE { INTEGER r, INTEGER s } -> 64-byte raw R||S
+              assert der[0] == 0x30
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+              assert der[idx] == 0x02
+              r_len = der[idx + 1]
+              r = der[idx + 2 : idx + 2 + r_len]
+              idx = idx + 2 + r_len
+              assert der[idx] == 0x02
+              s_len = der[idx + 1]
+              s = der[idx + 2 : idx + 2 + s_len]
+              r = r.lstrip(b"\x00").rjust(32, b"\x00")
+              s = s.lstrip(b"\x00").rjust(32, b"\x00")
+              return r + s
+
+          now = int(time.time())
+          header = b64url(json.dumps({"alg": "ES256", "kid": key_id, "typ": "JWT"}, separators=(",", ":")).encode())
+          payload = b64url(json.dumps({"iss": issuer_id, "iat": now - 30, "exp": now + 600, "aud": "appstoreconnect-v1"}, separators=(",", ":")).encode())
+          signing_input = f"{header}.{payload}".encode("ascii")
+
+          sig_der = subprocess.check_output(
+              ["openssl", "dgst", "-sha256", "-sign", key_path],
+              input=signing_input,
+          )
+          jwt = f"{header}.{payload}.{b64url(der_to_raw_es256(sig_der))}"
+
+          def api_req(url: str, method: str = "GET"):
+              req = urllib.request.Request(url, method=method)
+              req.add_header("Authorization", f"Bearer {jwt}")
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  raw = resp.read()
+                  return json.loads(raw) if raw else {}
+
+          data = api_req("https://api.appstoreconnect.apple.com/v1/certificates?filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT&limit=200")
+          certs = data.get("data", [])
+          api_dev_certs = [
+              c for c in certs
+              if "Created via API" in (c.get("attributes", {}).get("name", "") + " " + c.get("attributes", {}).get("displayName", ""))
+          ]
+          print(f"Found {len(certs)} DEVELOPMENT cert(s) total, {len(api_dev_certs)} created via API.")
+          # Revoke stale ephemeral runner certs (keep none or oldest pruned so fresh runner has headroom)
+          revoked = 0
+          for c in api_dev_certs:
+              cid = c["id"]
+              cname = c.get("attributes", {}).get("name", cid)
+              try:
+                  api_req(f"https://api.appstoreconnect.apple.com/v1/certificates/{cid}", method="DELETE")
+                  revoked += 1
+                  print(f"Revoked stale CI dev cert: {cname} ({cid})")
+              except Exception as exc:
+                  print(f"Skipping {cid}: {exc}")
+          print(f"Revoked {revoked} stale CI development certificate(s).")
+          PY
+
       - name: Archive & Upload iOS + watchOS to TestFlight
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
