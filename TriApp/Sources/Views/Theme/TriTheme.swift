@@ -57,7 +57,8 @@ public enum TriTheme {
         case .pilates: return Color(red: 0.75, green: 0.52, blue: 0.99)
         case .yoga: return Color(red: 0.65, green: 0.55, blue: 0.98)
         case .coreStability: return Color(red: 0.96, green: 0.62, blue: 0.04)
-        case .walkingHiking: return Color(red: 0.52, green: 0.80, blue: 0.09)
+        case .walking: return Color(red: 0.52, green: 0.80, blue: 0.09)
+        case .hiking: return Color(red: 0.06, green: 0.73, blue: 0.51)
         }
     }
 }

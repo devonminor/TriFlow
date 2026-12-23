@@ -14,15 +14,31 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
     case pilates
     case yoga
     case coreStability = "core_stability"
-    case walkingHiking = "walking_hiking"
+    case walking = "walking"
+    case hiking = "hiking"
 
     public var id: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if let exact = TrainingDiscipline(rawValue: raw) {
+            self = exact
+        } else if raw == "walking_hiking" {
+            self = .walking
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown TrainingDiscipline: \(raw)"
+            )
+        }
+    }
 
     public var isCoreTriathlon: Bool {
         switch self {
         case .cycling, .lifting, .swimming, .running:
             return true
-        case .physicalTherapy, .mobility, .pilates, .yoga, .coreStability, .walkingHiking:
+        case .physicalTherapy, .mobility, .pilates, .yoga, .coreStability, .walking, .hiking:
             return false
         }
     }
@@ -35,7 +51,8 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         .pilates,
         .yoga,
         .coreStability,
-        .walkingHiking
+        .walking,
+        .hiking
     ]
 
     public var displayName: String {
@@ -49,7 +66,8 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .pilates: return "Pilates"
         case .yoga: return "Yoga"
         case .coreStability: return "Core & Stability"
-        case .walkingHiking: return "Walk / Hike"
+        case .walking: return "Walking"
+        case .hiking: return "Hiking"
         }
     }
 
@@ -64,7 +82,8 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .pilates: return "Pilates"
         case .yoga: return "Yoga"
         case .coreStability: return "Core"
-        case .walkingHiking: return "Walk/Hike"
+        case .walking: return "Walk"
+        case .hiking: return "Hike"
         }
     }
 
@@ -79,7 +98,8 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .pilates: return "figure.pilates"
         case .yoga: return "figure.yoga"
         case .coreStability: return "figure.core.training"
-        case .walkingHiking: return "figure.walk"
+        case .walking: return "figure.walk"
+        case .hiking: return "figure.hiking"
         }
     }
 
@@ -94,12 +114,76 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .pilates: return "#C084FC"
         case .yoga: return "#A78BFA"
         case .coreStability: return "#F59E0B"
-        case .walkingHiking: return "#84CC16"
+        case .walking: return "#84CC16"
+        case .hiking: return "#10B981"
         }
     }
 
     public func weeklyTarget(from targets: WeeklyTrainingTargets) -> Int {
         targets.target(for: self)
+    }
+}
+
+/// Outdoor weather snapshot attached to a past workout (from Apple Health or historical weather)
+/// or fetched as a daily forecast for an upcoming scheduled workout day.
+public struct WorkoutWeatherInfo: Codable, Equatable, Sendable {
+    public var temperatureCelsius: Double
+    public var tempHighCelsius: Double?
+    public var tempLowCelsius: Double?
+    public var humidityPercent: Int?
+    public var windSpeedKph: Double?
+    public var precipitationChancePercent: Int?
+    public var conditionText: String
+    public var conditionSymbol: String
+    public var sourceLabel: String
+
+    public init(
+        temperatureCelsius: Double,
+        tempHighCelsius: Double? = nil,
+        tempLowCelsius: Double? = nil,
+        humidityPercent: Int? = nil,
+        windSpeedKph: Double? = nil,
+        precipitationChancePercent: Int? = nil,
+        conditionText: String,
+        conditionSymbol: String,
+        sourceLabel: String = "Weather"
+    ) {
+        self.temperatureCelsius = temperatureCelsius
+        self.tempHighCelsius = tempHighCelsius
+        self.tempLowCelsius = tempLowCelsius
+        self.humidityPercent = humidityPercent
+        self.windSpeedKph = windSpeedKph
+        self.precipitationChancePercent = precipitationChancePercent
+        self.conditionText = conditionText
+        self.conditionSymbol = conditionSymbol
+        self.sourceLabel = sourceLabel
+    }
+
+    public func formattedTemperature(unitSystem: UnitSystem) -> String {
+        if unitSystem == .imperial {
+            let f = Int((temperatureCelsius * 9.0 / 5.0 + 32.0).rounded())
+            return "\(f)°F"
+        }
+        return "\(Int(temperatureCelsius.rounded()))°C"
+    }
+
+    public func formattedHighLow(unitSystem: UnitSystem) -> String? {
+        guard let hi = tempHighCelsius, let lo = tempLowCelsius else { return nil }
+        if unitSystem == .imperial {
+            let hiF = Int((hi * 9.0 / 5.0 + 32.0).rounded())
+            let loF = Int((lo * 9.0 / 5.0 + 32.0).rounded())
+            return "H \(hiF)° • L \(loF)°"
+        }
+        return "H \(Int(hi.rounded()))° • L \(Int(lo.rounded()))°"
+    }
+
+    public func formattedWind(unitSystem: UnitSystem) -> String? {
+        guard let kph = windSpeedKph else { return nil }
+        if unitSystem == .imperial {
+            let mph = Int((kph * 0.621371).rounded())
+            return "\(mph) mph"
+        }
+        return "\(Int(kph.rounded())) km/h"
     }
 }
 
@@ -117,6 +201,8 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
     public var effortScore: Int?
     public var notes: String
     public var source: String
+    public var isIndoor: Bool?
+    public var weather: WorkoutWeatherInfo?
 
     public init(
         id: UUID = UUID(),
@@ -130,7 +216,9 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         averageHeartRateBPM: Int? = nil,
         effortScore: Int? = nil,
         notes: String = "",
-        source: String = "TriFlow"
+        source: String = "TriFlow",
+        isIndoor: Bool? = nil,
+        weather: WorkoutWeatherInfo? = nil
     ) {
         self.id = id
         self.discipline = discipline
@@ -144,6 +232,31 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         self.effortScore = effortScore
         self.notes = notes
         self.source = source
+        self.isIndoor = isIndoor
+        self.weather = weather
+    }
+
+    /// Context-aware Indoor / Outdoor label (e.g. "Treadmill", "Pool", "Indoor", "Open Water", "Outdoor").
+    public var environmentLabel: String? {
+        guard let isIndoor else { return nil }
+        switch discipline {
+        case .running:
+            return isIndoor ? "Treadmill" : "Outdoor"
+        case .swimming:
+            return isIndoor ? "Pool" : "Open Water"
+        case .cycling:
+            return isIndoor ? "Indoor" : "Outdoor"
+        default:
+            return isIndoor ? "Indoor" : "Outdoor"
+        }
+    }
+
+    public var environmentSymbol: String? {
+        guard let isIndoor else { return nil }
+        if discipline == .swimming {
+            return isIndoor ? "figure.pool.swim" : "water.waves"
+        }
+        return isIndoor ? "house.fill" : "sun.max.fill"
     }
 
     /// Deduplicates overlapping sessions of the same discipline (e.g., a ride recorded on both
@@ -228,6 +341,12 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         if merged.effortScore == nil {
             merged.effortScore = secondary.effortScore
         }
+        if merged.isIndoor == nil {
+            merged.isIndoor = secondary.isIndoor
+        }
+        if merged.weather == nil {
+            merged.weather = secondary.weather
+        }
         if merged.notes.isEmpty && !secondary.notes.isEmpty {
             merged.notes = secondary.notes
         }
@@ -268,8 +387,10 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
             met = 2.5 + effortFactor * 2.0   // 2.5 – 4.5 MET
         case .coreStability:
             met = 3.5 + effortFactor * 2.5   // 3.5 – 6.0 MET
-        case .walkingHiking:
-            met = 3.3 + effortFactor * 3.2   // 3.3 – 6.5 MET
+        case .walking:
+            met = 3.0 + effortFactor * 2.5   // 3.0 – 5.5 MET
+        case .hiking:
+            met = 4.5 + effortFactor * 3.8   // 4.5 – 8.3 MET
         }
         return max(1.0, (met - 1.0) * max(35.0, weightKg) * hours)
     }

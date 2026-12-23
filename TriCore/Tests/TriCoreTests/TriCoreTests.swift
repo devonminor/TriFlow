@@ -474,8 +474,12 @@ final class TriCoreTests: XCTestCase {
 
     func testRecoverySupportDisciplinesAndRaceScheduling() throws {
         XCTAssertEqual(TrainingDiscipline.coreTriathlon.count, 4)
-        XCTAssertEqual(TrainingDiscipline.supportDisciplines.count, 6)
-        XCTAssertEqual(TrainingDiscipline.allCases.count, 10)
+        XCTAssertEqual(TrainingDiscipline.supportDisciplines.count, 7)
+        XCTAssertEqual(TrainingDiscipline.allCases.count, 11)
+        XCTAssertTrue(TrainingDiscipline.supportDisciplines.contains(.walking))
+        XCTAssertTrue(TrainingDiscipline.supportDisciplines.contains(.hiking))
+        let legacyWalk = try JSONDecoder().decode(TrainingDiscipline.self, from: Data(#""walking_hiking""#.utf8))
+        XCTAssertEqual(legacyWalk, .walking)
 
         var targets = WeeklyTrainingTargets()
         XCTAssertTrue(targets.isEnabled(.physicalTherapy))

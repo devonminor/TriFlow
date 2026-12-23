@@ -111,16 +111,6 @@ public struct LiveWorldMapView: View {
                         animated: false
                     )
                 }
-
-                // Live upcoming-hill & slope mini horizon profile
-                UpcomingSlopePill(
-                    route: route,
-                    distanceMeters: interpolatedDist,
-                    currentGradePercent: livePt.gradePercent
-                )
-                .padding(.top, 102)
-                .padding(.trailing, 14)
-                .allowsHitTesting(false)
             }
         }
         .onAppear {

@@ -760,7 +760,7 @@ public enum AIScheduleImporter {
           ]
         }
         ```
-        Allowed discipline values: "cycling", "running", "swimming", "lifting", "physical_therapy", "mobility", "pilates", "yoga", "core_stability", "walking_hiking".
+        Allowed discipline values: "cycling", "running", "swimming", "lifting", "physical_therapy", "mobility", "pilates", "yoga", "core_stability", "walking", "hiking".
         Allowed day_statuses reason values: "rest_day", "vacation", "sick", "burnt_out", "injury_recovery", "travel_work".
         """
     }
@@ -937,7 +937,8 @@ public enum AIScheduleImporter {
         if s.contains("pilat") { return .pilates }
         if s.contains("yoga") { return .yoga }
         if s.contains("core") || s.contains("stabil") { return .coreStability }
-        if s.contains("walk") || s.contains("hik") { return .walkingHiking }
+        if s.contains("hik") { return .hiking }
+        if s.contains("walk") { return .walking }
         if s.contains("swim") || s.contains("pool") { return .swimming }
         if s.contains("run") || s.contains("jog") || s.contains("track") { return .running }
         if s.contains("lift") || s.contains("strength") || s.contains("gym") || s.contains("weight") { return .lifting }

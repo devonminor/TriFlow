@@ -749,7 +749,7 @@ public final class TriFlowLocalAPIServer: ObservableObject {
                             "type": "object",
                             "properties": [
                                 "date": ["type": "string", "description": "YYYY-MM-DD local date"],
-                                "discipline": ["type": "string", "description": "cycling, running, swimming, lifting, physical_therapy, mobility, pilates, yoga, core_stability, walking_hiking"],
+                                "discipline": ["type": "string", "description": "cycling, running, swimming, lifting, physical_therapy, mobility, pilates, yoga, core_stability, walking, hiking"],
                                 "title": ["type": "string"],
                                 "duration_minutes": ["type": "integer"],
                                 "target_watts": ["type": "integer"],

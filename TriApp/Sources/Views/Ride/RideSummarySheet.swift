@@ -45,12 +45,28 @@ public struct RideSummarySheet: View {
 
     private var units: UnitSystem { store.settings.unitSystem }
 
-    /// Downsample long rides to <= 180 points for silky-smooth Swift Charts rendering.
+    /// Downsample long rides to <= 180 points for silky-smooth Swift Charts rendering while preserving the final sample.
     private var chartSamples: [RideSample] {
         let raw = ride.samples
         guard raw.count > 180 else { return raw }
         let strideStep = max(1, raw.count / 180)
-        return stride(from: 0, to: raw.count, by: strideStep).map { raw[$0] }
+        var out = stride(from: 0, to: raw.count, by: strideStep).map { raw[$0] }
+        if let last = raw.last, out.last?.elapsedSeconds != last.elapsedSeconds {
+            out.append(last)
+        }
+        return out
+    }
+
+    private var chartTimeDomainMinutes: ClosedRange<Double> {
+        let minMin = (chartSamples.first?.elapsedSeconds ?? 0) / 60.0
+        let maxMin = max(minMin + 0.05, (chartSamples.last?.elapsedSeconds ?? 60.0) / 60.0)
+        return minMin...maxMin
+    }
+
+    private var chartDistanceDomain: ClosedRange<Double> {
+        let minD = units.formatDistance(meters: chartSamples.first?.distanceMeters ?? 0)
+        let maxD = max(minD + 0.05, units.formatDistance(meters: chartSamples.last?.distanceMeters ?? 100))
+        return minD...maxD
     }
 
     private struct ZoneBucket: Identifiable {
@@ -379,7 +395,7 @@ public struct RideSummarySheet: View {
                         elevationChart
                     }
                 }
-                .frame(height: 195)
+                .frame(height: 215)
                 .opacity(animateCharts ? 1 : 0.15)
             }
         }
@@ -387,6 +403,8 @@ public struct RideSummarySheet: View {
 
     private var hrZonesChart: some View {
         let hasHR = hrZoneBuckets.contains { $0.seconds > 0 }
+        let maxPct = (hrZoneBuckets.map { $0.fraction * 100.0 }.max() ?? 100.0)
+        let xCeiling = min(100.0, max(25.0, maxPct * 1.32))
         return Group {
             if hasHR {
                 Chart(hrZoneBuckets) { bucket in
@@ -402,7 +420,7 @@ public struct RideSummarySheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .chartXScale(domain: 0...100)
+                .chartXScale(domain: 0...xCeiling)
                 .chartXAxis(.hidden)
             } else {
                 VStack(spacing: 8) {
@@ -459,8 +477,8 @@ public struct RideSummarySheet: View {
                         y: .value("Target", target),
                         series: .value("Metric", "Target")
                     )
-                    .foregroundStyle(.white.opacity(0.45))
-                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineStyle(StrokeStyle(lineWidth: 1.3, dash: [4, 4]))
                 }
 
                 if let hr = sample.chestHeartRateBPM ?? sample.watchHeartRateBPM {
@@ -473,12 +491,15 @@ public struct RideSummarySheet: View {
                     .lineStyle(StrokeStyle(lineWidth: 1.8))
                 }
             }
+            .chartXScale(domain: chartTimeDomainMinutes)
             .chartXAxisLabel("Minutes")
         }
     }
 
     private var powerZonesChart: some View {
-        Chart(powerZoneBuckets) { bucket in
+        let maxPct = (powerZoneBuckets.map { $0.fraction * 100.0 }.max() ?? 100.0)
+        let xCeiling = min(100.0, max(25.0, maxPct * 1.32))
+        return Chart(powerZoneBuckets) { bucket in
             BarMark(
                 x: .value("Pct", animateCharts ? bucket.fraction * 100.0 : 0),
                 y: .value("Zone", bucket.zone.shortCode)
@@ -491,7 +512,7 @@ public struct RideSummarySheet: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .chartXScale(domain: 0...100)
+        .chartXScale(domain: 0...xCeiling)
         .chartXAxis(.hidden)
     }
 
@@ -530,6 +551,7 @@ public struct RideSummarySheet: View {
                         .lineStyle(StrokeStyle(lineWidth: 1.8, dash: [4, 3]))
                     }
                 }
+                .chartXScale(domain: chartTimeDomainMinutes)
                 .chartXAxisLabel("Minutes")
             } else {
                 VStack(spacing: 8) {
@@ -571,6 +593,7 @@ public struct RideSummarySheet: View {
                 .foregroundStyle(TriTheme.coralOrange)
                 .lineStyle(StrokeStyle(lineWidth: 2))
             }
+            .chartXScale(domain: chartDistanceDomain)
             .chartXAxisLabel(units.distanceSymbol)
         }
     }
@@ -582,47 +605,79 @@ public struct RideSummarySheet: View {
         }
     }
 
-    // MARK: - Apple Fitness Exertion Level (1–10) in Clean 2x5 Grid
+    // MARK: - Apple Fitness Exertion Level (1–10) Slider with Exhaustion Faces
 
     private var effortScoreCard: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
-        return TriGlassCard(accent: effortColor(ride.effortScore)) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("Exertion Level", systemImage: "flame.fill")
-                        .font(.headline)
-                        .foregroundStyle(effortColor(ride.effortScore))
+        let color = effortColor(ride.effortScore)
+        return TriGlassCard(accent: color) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Text(effortEmoji(ride.effortScore))
+                        .font(.system(size: 38))
+                        .id(ride.effortScore)
+                        .transition(.scale.combined(with: .opacity))
+                        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: ride.effortScore)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Exertion Level", systemImage: "flame.fill")
+                            .font(.headline)
+                            .foregroundStyle(color)
+                        Text("\(ride.effortScore)/10 • \(effortDescriptor(ride.effortScore))")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                    }
+
                     Spacer()
-                    Text("\(ride.effortScore)/10 • \(effortDescriptor(ride.effortScore))")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(effortColor(ride.effortScore))
                 }
 
-                LazyVGrid(columns: cols, spacing: 8) {
-                    ForEach(1...10, id: \.self) { level in
-                        Button {
-                            withAnimation(.spring(response: 0.22)) {
-                                ride.effortScore = level
+                VStack(spacing: 6) {
+                    Slider(
+                        value: Binding<Double>(
+                            get: { Double(ride.effortScore) },
+                            set: { newVal in
+                                let rounded = max(1, min(10, Int(newVal.rounded())))
+                                if rounded != ride.effortScore {
+                                    withAnimation(.spring(response: 0.22)) {
+                                        ride.effortScore = rounded
+                                    }
+                                }
                             }
-                        } label: {
-                            Text("\(level)")
-                                .font(.subheadline.bold().monospacedDigit())
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(level <= ride.effortScore ? effortColor(level) : Color.white.opacity(0.08))
-                                )
-                                .foregroundStyle(level <= ride.effortScore ? .black : .secondary)
-                        }
-                        .buttonStyle(.plain)
+                        ),
+                        in: 1...10,
+                        step: 1
+                    )
+                    .tint(color)
+
+                    HStack {
+                        Text("😌 1 Easy")
+                        Spacer()
+                        Text("😤 5 Moderate")
+                        Spacer()
+                        Text("🫠 10 All Out")
                     }
+                    .font(.caption2.bold())
+                    .foregroundStyle(.secondary)
                 }
 
                 Text("Estimated from IF \(String(format: "%.2f", ride.stats.intensityFactor)). Syncs directly to Apple Fitness.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func effortEmoji(_ score: Int) -> String {
+        switch score {
+        case 1: return "😌"
+        case 2: return "🙂"
+        case 3: return "😊"
+        case 4: return "😅"
+        case 5: return "😤"
+        case 6: return "😓"
+        case 7: return "😰"
+        case 8: return "🥵"
+        case 9: return "😵‍💫"
+        default: return "🫠"
         }
     }
 

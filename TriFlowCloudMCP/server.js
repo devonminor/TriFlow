@@ -88,7 +88,8 @@ function normalizeDiscipline(raw) {
   if (s.includes('pilates')) return 'pilates';
   if (s.includes('yoga')) return 'yoga';
   if (s.includes('core')) return 'core_stability';
-  if (s.includes('walk') || s.includes('hike')) return 'walking_hiking';
+  if (s.includes('hik')) return 'hiking';
+  if (s.includes('walk')) return 'walking';
   return 'cycling';
 }
 
@@ -688,7 +689,7 @@ const MCP_TOOLS = [
             type: 'object',
             properties: {
               date: { type: 'string', description: 'YYYY-MM-DD local date' },
-              discipline: { type: 'string', description: 'cycling, running, swimming, lifting, physical_therapy, mobility, pilates, yoga, core_stability, walking_hiking' },
+              discipline: { type: 'string', description: 'cycling, running, swimming, lifting, physical_therapy, mobility, pilates, yoga, core_stability, walking, hiking' },
               title: { type: 'string' },
               duration_minutes: { type: 'integer' },
               target_watts: { type: 'integer' },

@@ -45,19 +45,37 @@ public struct RideCockpitView: View {
             worldBackground
                 .ignoresSafeArea(edges: .bottom)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 topControlBar
 
                 if engine.worldMode == .liveMap3D {
                     liveCameraStyleBar
                 }
 
-                // Active on-screen GPX text cue OR structured workout coaching cue
-                if engine.isRiding {
-                    activeCueBanner
-                    if store.spotifyService.isConnected || store.spotifyService.playback.hasTrack {
-                        SpotifyRideMiniBar(spotify: store.spotifyService) {
-                            store.showSpotifySheet = true
+                // Spotify DJ mini bar sits cleanly below top controls, NEVER overlapping the slope chart
+                if engine.isRiding && (store.spotifyService.isConnected || store.spotifyService.playback.hasTrack) {
+                    SpotifyRideMiniBar(spotify: store.spotifyService) {
+                        store.showSpotifySheet = true
+                    }
+                }
+
+                // Non-overlapping row: active GPX/coach cue on the left + Upcoming Slope Pill on the right
+                if engine.worldMode != .dataOnly || (engine.isRiding && (engine.activeCoachCue != nil || engine.activeRouteCue != nil)) {
+                    HStack(alignment: .top, spacing: 8) {
+                        if engine.isRiding {
+                            activeCueBanner
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Spacer(minLength: 0)
+                        }
+
+                        if engine.worldMode != .dataOnly {
+                            UpcomingSlopePill(
+                                route: engine.activeRoute,
+                                distanceMeters: engine.telemetry.distanceMeters,
+                                currentGradePercent: engine.telemetry.currentGradePercent
+                            )
+                            .allowsHitTesting(false)
                         }
                     }
                 }
@@ -638,7 +656,7 @@ public struct RideCockpitView: View {
                 engine.startRide(
                     workout: engine.activeWorkout,
                     route: engine.activeRoute,
-                    mode: engine.activeWorkout != nil ? .erg : .sim,
+                    mode: engine.activeWorkout != nil ? .erg : .freeRide,
                     world: engine.worldMode
                 )
             } label: {
@@ -673,8 +691,8 @@ public struct RideCockpitView: View {
     private var liveMetricsGrid: some View {
         VStack(spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                // Primary Power Card
-                VStack(alignment: .leading, spacing: 2) {
+                // Primary Power Card with live Power Target proximity meter
+                VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text("POWER")
                             .font(.system(size: 10, weight: .bold))
@@ -690,7 +708,7 @@ public struct RideCockpitView: View {
 
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text("\(displayedWatts)")
-                            .font(.system(size: 38, weight: .heavy, design: .rounded))
+                            .font(.system(size: 36, weight: .heavy, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(zoneColor(currentZone))
                             .lineLimit(1)
@@ -701,16 +719,33 @@ public struct RideCockpitView: View {
                     }
 
                     if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                        let delta = displayedWatts - target
+                        let isOnTarget = abs(delta) <= 5
+                        let deltaColor: Color = isOnTarget
+                            ? TriTheme.runEmerald
+                            : (delta > 0 ? TriTheme.coralOrange : TriTheme.electricCyan)
+
                         HStack(spacing: 4) {
-                            Image(systemName: engine.isERGRecoveryGuardActive ? "exclamationmark.triangle.fill" : "lock.fill")
+                            Image(systemName: engine.isERGRecoveryGuardActive ? "exclamationmark.triangle.fill" : "target")
                                 .font(.caption2)
-                            Text(engine.isERGRecoveryGuardActive ? "Guard \(target)W" : "ERG \(target)W")
-                                .font(.caption2.bold())
+                                .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .cyan)
+                            Text(engine.isERGRecoveryGuardActive ? "Guard \(target)W" : "Target \(target)W")
+                                .font(.caption2.bold().monospacedDigit())
+                                .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .white)
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            Text(isOnTarget ? "ON" : (delta > 0 ? "+\(delta)W" : "\(delta)W"))
+                                .font(.system(size: 9, weight: .heavy, design: .rounded).monospacedDigit())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(deltaColor.opacity(0.24), in: Capsule())
+                                .foregroundStyle(deltaColor)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .cyan)
+
+                        powerTargetAccuracyBar(actualWatts: displayedWatts, targetWatts: target)
                     } else {
-                        Text("\(engine.controlMode.displayName) • G\(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
+                        Text("Free Ride • G\(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
                             .font(.caption2.bold())
                             .foregroundStyle(.orange)
                             .lineLimit(1)
@@ -817,34 +852,91 @@ public struct RideCockpitView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 0.8))
     }
 
-    // MARK: - Smooth Dual-Series Live Telemetry Chart (Fixes Sawtooth Bug!)
+    private func powerTargetAccuracyBar(actualWatts: Int, targetWatts: Int) -> some View {
+        let range: Double = max(25.0, Double(targetWatts) * 0.25)
+        let delta = Double(actualWatts - targetWatts)
+        let normalized = max(0.0, min(1.0, (delta + range) / (2.0 * range)))
+        let isOnTarget = abs(actualWatts - targetWatts) <= 5
+        let dotColor: Color = isOnTarget
+            ? TriTheme.runEmerald
+            : (delta > 0 ? TriTheme.coralOrange : TriTheme.electricCyan)
 
-    private var compactChartStrip: some View {
-        Chart(engine.recentSamples, id: \.elapsedSeconds) { sample in
-            AreaMark(
-                x: .value("Time", sample.elapsedSeconds),
-                y: .value("Watts", sample.powerWatts)
-            )
-            .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.38), .clear], startPoint: .top, endPoint: .bottom))
+        return GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(height: 5)
 
-            LineMark(
-                x: .value("Time", sample.elapsedSeconds),
-                y: .value("Watts", sample.powerWatts),
-                series: .value("Metric", "Power")
-            )
-            .foregroundStyle(.cyan)
-            .lineStyle(StrokeStyle(lineWidth: 2))
+                // Green sweet-spot zone centered around Target (±5W)
+                Capsule()
+                    .fill(TriTheme.runEmerald.opacity(0.38))
+                    .frame(width: max(12, w * 0.20), height: 5)
+                    .offset(x: (w - max(12, w * 0.20)) / 2.0)
 
-            if let hr = sample.chestHeartRateBPM {
-                LineMark(
-                    x: .value("Time", sample.elapsedSeconds),
-                    y: .value("HR", hr),
-                    series: .value("Metric", "HR")
-                )
-                .foregroundStyle(.red)
-                .lineStyle(StrokeStyle(lineWidth: 1.6))
+                // Center target tick mark
+                Rectangle()
+                    .fill(Color.white.opacity(0.85))
+                    .frame(width: 2, height: 9)
+                    .offset(x: w / 2.0 - 1)
+
+                // Live actual power indicator dot
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 9, height: 9)
+                    .overlay(Circle().stroke(.white, lineWidth: 1.2))
+                    .shadow(color: dotColor.opacity(0.75), radius: 3)
+                    .offset(x: max(0, min(w - 9, w * normalized - 4.5)))
+                    .animation(.easeOut(duration: 0.25), value: normalized)
             }
         }
+        .frame(height: 10)
+        .padding(.top, 2)
+    }
+
+    // MARK: - Smooth Dual-Series Live Telemetry Chart (With Live Target Power Line!)
+
+    private var liveChartXDomain: ClosedRange<TimeInterval> {
+        let minT = engine.recentSamples.first?.elapsedSeconds ?? 0
+        let maxT = max(minT + 1.0, engine.recentSamples.last?.elapsedSeconds ?? 1.0)
+        return minT...maxT
+    }
+
+    private var compactChartStrip: some View {
+        Chart {
+            if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                RuleMark(y: .value("Target", target))
+                    .foregroundStyle(Color.yellow.opacity(0.82))
+                    .lineStyle(StrokeStyle(lineWidth: 1.4, dash: [5, 4]))
+            }
+
+            ForEach(engine.recentSamples, id: \.elapsedSeconds) { sample in
+                AreaMark(
+                    x: .value("Time", sample.elapsedSeconds),
+                    y: .value("Watts", sample.powerWatts)
+                )
+                .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.38), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Time", sample.elapsedSeconds),
+                    y: .value("Watts", sample.powerWatts),
+                    series: .value("Metric", "Power")
+                )
+                .foregroundStyle(.cyan)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+
+                if let hr = sample.chestHeartRateBPM {
+                    LineMark(
+                        x: .value("Time", sample.elapsedSeconds),
+                        y: .value("HR", hr),
+                        series: .value("Metric", "HR")
+                    )
+                    .foregroundStyle(.red)
+                    .lineStyle(StrokeStyle(lineWidth: 1.6))
+                }
+            }
+        }
+        .chartXScale(domain: liveChartXDomain)
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
         .frame(height: 46)
@@ -861,37 +953,52 @@ public struct RideCockpitView: View {
                     Circle().fill(.cyan).frame(width: 7, height: 7)
                     Text("Power (W)").font(.caption2.bold()).foregroundStyle(.secondary)
                 }
+                if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                    HStack(spacing: 4) {
+                        Circle().fill(.yellow).frame(width: 7, height: 7)
+                        Text("Target \(target)W").font(.caption2.bold()).foregroundStyle(.yellow)
+                    }
+                }
                 HStack(spacing: 4) {
                     Circle().fill(.red).frame(width: 7, height: 7)
                     Text("Polar H10 (bpm)").font(.caption2.bold()).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            Chart(engine.recentSamples, id: \.elapsedSeconds) { sample in
-                AreaMark(
-                    x: .value("Time", sample.elapsedSeconds),
-                    y: .value("Watts", sample.powerWatts)
-                )
-                .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+            Chart {
+                if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                    RuleMark(y: .value("Target", target))
+                        .foregroundStyle(Color.yellow.opacity(0.85))
+                        .lineStyle(StrokeStyle(lineWidth: 1.6, dash: [5, 4]))
+                }
 
-                LineMark(
-                    x: .value("Time", sample.elapsedSeconds),
-                    y: .value("Watts", sample.powerWatts),
-                    series: .value("Metric", "Power")
-                )
-                .foregroundStyle(.cyan)
-                .lineStyle(StrokeStyle(lineWidth: 2.2))
+                ForEach(engine.recentSamples, id: \.elapsedSeconds) { sample in
+                    AreaMark(
+                        x: .value("Time", sample.elapsedSeconds),
+                        y: .value("Watts", sample.powerWatts)
+                    )
+                    .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
 
-                if let hr = sample.chestHeartRateBPM {
                     LineMark(
                         x: .value("Time", sample.elapsedSeconds),
-                        y: .value("HR", hr),
-                        series: .value("Metric", "HR")
+                        y: .value("Watts", sample.powerWatts),
+                        series: .value("Metric", "Power")
                     )
-                    .foregroundStyle(.red)
-                    .lineStyle(StrokeStyle(lineWidth: 1.8))
+                    .foregroundStyle(.cyan)
+                    .lineStyle(StrokeStyle(lineWidth: 2.2))
+
+                    if let hr = sample.chestHeartRateBPM {
+                        LineMark(
+                            x: .value("Time", sample.elapsedSeconds),
+                            y: .value("HR", hr),
+                            series: .value("Metric", "HR")
+                        )
+                        .foregroundStyle(.red)
+                        .lineStyle(StrokeStyle(lineWidth: 1.8))
+                    }
                 }
             }
+            .chartXScale(domain: liveChartXDomain)
             .frame(height: 185)
         }
         .padding(12)
@@ -903,7 +1010,7 @@ public struct RideCockpitView: View {
 
     private var rideActionControls: some View {
         VStack(spacing: 8) {
-            // Mode Switcher (ERG vs SIM vs Free Ride)
+            // Mode Switcher (ERG vs Free Ride)
             Picker("Control Mode", selection: Binding(
                 get: { engine.controlMode },
                 set: { engine.setControlMode($0) }
@@ -916,12 +1023,12 @@ public struct RideCockpitView: View {
 
             HStack(spacing: 8) {
                 if engine.controlMode == .erg {
-                    compactActionPill(title: "−5W", systemImage: "minus") {
+                    compactActionPill(title: "5W", systemImage: "minus") {
                         engine.adjustTargetPower(deltaWatts: -5)
                     }
                     .keyboardShortcut(.downArrow, modifiers: [])
 
-                    compactActionPill(title: "+5W", systemImage: "plus") {
+                    compactActionPill(title: "5W", systemImage: "plus") {
                         engine.adjustTargetPower(deltaWatts: 5)
                     }
                     .keyboardShortcut(.upArrow, modifiers: [])

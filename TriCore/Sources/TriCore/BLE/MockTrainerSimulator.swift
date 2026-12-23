@@ -26,7 +26,7 @@ public final class MockTrainerSimulator: @unchecked Sendable {
     }
 
     public func setSimulationGrade(_ gradePercent: Double) {
-        mode = .sim
+        mode = .freeRide
         targetPowerWatts = nil
         simGradePercent = max(-10, min(16, gradePercent))
     }
@@ -40,12 +40,10 @@ public final class MockTrainerSimulator: @unchecked Sendable {
         switch mode {
         case .erg:
             desiredPower = Double(targetPowerWatts ?? 180)
-        case .sim:
+        case .freeRide:
             let gearFactor = 0.65 + (Double(virtualGear) / 24.0) * 1.15
             let gradeBoost = max(0.5, 1.0 + simGradePercent * 0.08)
             desiredPower = max(80, min(520, 155.0 * gearFactor * gradeBoost))
-        case .freeRide:
-            desiredPower = max(70, min(600, 75.0 + targetResistancePercent * 4.0))
         }
 
         // Smooth trainer electromagnetic settling (~2-3s convergence)
@@ -53,7 +51,7 @@ public final class MockTrainerSimulator: @unchecked Sendable {
         let measuredPower = max(0, Int((currentPower + noise).rounded()))
 
         // Natural cadence drift around 85–92 rpm (drops slightly on steep climbs)
-        let targetCadence = mode == .sim ? max(68, 90.0 - max(0, simGradePercent) * 1.6) : 88.0
+        let targetCadence = mode == .freeRide ? max(68, 90.0 - max(0, simGradePercent) * 1.6) : 88.0
         currentCadence += (targetCadence - currentCadence) * 0.25 + sin(Double(tickCount) * 0.3) * 0.7
 
         // Physiologically plausible heart-rate lag (~25s time constant)

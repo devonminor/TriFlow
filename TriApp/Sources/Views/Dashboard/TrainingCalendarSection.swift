@@ -401,6 +401,7 @@ public struct CalendarDayDetailSheet: View {
     @State private var showAddWorkoutSheet = false
     @State private var showAddRaceSheet = false
     @State private var selectedRaceForPlanner: ScheduledRace? = nil
+    @State private var dayWeather: WorkoutWeatherInfo? = nil
     #if os(iOS)
     @State private var previewWorkoutPlan: WorkoutPlan? = nil
     @State private var showWorkoutPreview: Bool = false
@@ -471,6 +472,48 @@ public struct CalendarDayDetailSheet: View {
                                         .foregroundStyle(.yellow)
                                 }
                                 .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // Outdoor Weather Card (Forecast for future dates within 15 days, historical weather for past dates)
+                    if let weather = dayWeather {
+                        let units = store.settings.unitSystem
+                        TriGlassCard(accent: TriTheme.electricCyan) {
+                            HStack(spacing: 12) {
+                                Image(systemName: weather.conditionSymbol)
+                                    .font(.title2)
+                                    .symbolRenderingMode(.multicolor)
+                                    .frame(width: 40, height: 40)
+                                    .background(TriTheme.electricCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(weather.sourceLabel.uppercased())
+                                        .font(.system(size: 9, weight: .bold))
+                                        .tracking(0.8)
+                                        .foregroundStyle(TriTheme.electricCyan)
+                                    HStack(spacing: 6) {
+                                        Text(weather.conditionText)
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(.white)
+                                        if let range = weather.formattedHighLow(unitSystem: units) {
+                                            Text("• \(range)")
+                                                .font(.caption.bold().monospacedDigit())
+                                                .foregroundStyle(.white.opacity(0.9))
+                                        }
+                                    }
+                                    HStack(spacing: 10) {
+                                        if let rain = weather.precipitationChancePercent {
+                                            Label("\(rain)% rain", systemImage: "drop.fill")
+                                        }
+                                        if let wind = weather.formattedWind(unitSystem: units) {
+                                            Label(wind, systemImage: "wind")
+                                        }
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
                             }
                         }
                     }
@@ -727,6 +770,9 @@ public struct CalendarDayDetailSheet: View {
                     selectedReasons = existing.reasons
                     statusNote = existing.note
                 }
+            }
+            .task(id: dayKey) {
+                dayWeather = await WorkoutWeatherService.shared.weatherForDayKey(dayKey)
             }
             .sheet(isPresented: $showAddWorkoutSheet) {
                 ScheduleWorkoutSheet(initialDate: date)

@@ -345,8 +345,10 @@ public final class HealthKitSyncService: ObservableObject {
                 discipline = .pilates
             case .yoga:
                 discipline = .yoga
-            case .walking, .hiking:
-                discipline = .walkingHiking
+            case .walking:
+                discipline = .walking
+            case .hiking:
+                discipline = .hiking
             default:
                 discipline = nil
             }
@@ -363,11 +365,36 @@ public final class HealthKitSyncService: ObservableObject {
                 .averageQuantity()?
                 .doubleValue(for: .watt())
 
+            // Indoor vs. Outdoor detection from Apple Health metadata
+            var isIndoor: Bool? = w.metadata?[HKMetadataKeyIndoorWorkout] as? Bool
+            if discipline == .swimming,
+               let swimLoc = w.metadata?[HKMetadataKeySwimmingLocationType] as? Int,
+               let loc = HKWorkoutSwimmingLocationType(rawValue: swimLoc) {
+                switch loc {
+                case .pool: isIndoor = true
+                case .openWater: isIndoor = false
+                default: break
+                }
+            }
+
+            // Outdoor weather metadata recorded by Apple Watch / Apple Health
+            let weatherInfo = Self.extractHealthKitWeather(from: w.metadata)
+
+            let titlePrefix: String = {
+                guard let isIndoor else { return "\(discipline.displayName) Session" }
+                switch discipline {
+                case .running: return isIndoor ? "Treadmill Run" : "Outdoor Run"
+                case .cycling: return isIndoor ? "Indoor Ride" : "Outdoor Ride"
+                case .swimming: return isIndoor ? "Pool Swim" : "Open Water Swim"
+                default: return "\(discipline.displayName) Session"
+                }
+            }()
+
             results.append(
                 MultiSportSession(
                     id: w.uuid,
                     discipline: discipline,
-                    title: "\(discipline.displayName) Session",
+                    title: titlePrefix,
                     startDate: w.startDate,
                     durationSeconds: w.duration,
                     distanceMeters: dist,
@@ -376,7 +403,9 @@ public final class HealthKitSyncService: ObservableObject {
                     averageHeartRateBPM: avgHR.map { Int($0.rounded()) },
                     effortScore: nil,
                     notes: "",
-                    source: w.sourceRevision.source.name
+                    source: w.sourceRevision.source.name,
+                    isIndoor: isIndoor,
+                    weather: weatherInfo
                 )
             )
         }
@@ -386,6 +415,43 @@ public final class HealthKitSyncService: ObservableObject {
         return []
         #endif
     }
+
+    #if canImport(HealthKit) && !os(macOS)
+    private static func extractHealthKitWeather(from metadata: [String: Any]?) -> WorkoutWeatherInfo? {
+        guard let metadata else { return nil }
+        guard let tempQty = metadata[HKMetadataKeyWeatherTemperature] as? HKQuantity else { return nil }
+        let tempC = tempQty.doubleValue(for: .degreeCelsius())
+        let humidityPct: Int? = (metadata[HKMetadataKeyWeatherHumidity] as? HKQuantity)
+            .map { Int(($0.doubleValue(for: .percent()) * 100.0).rounded()) }
+        let (condText, condSymbol): (String, String) = {
+            guard let rawCond = metadata[HKMetadataKeyWeatherCondition] as? Int,
+                  let cond = HKWeatherCondition(rawValue: rawCond) else {
+                return ("Outdoor", "cloud.sun.fill")
+            }
+            switch cond {
+            case .clear: return ("Clear", "sun.max.fill")
+            case .fair: return ("Fair", "sun.max.fill")
+            case .partlyCloudy: return ("Partly Cloudy", "cloud.sun.fill")
+            case .mostlyCloudy, .cloudy: return ("Cloudy", "cloud.fill")
+            case .foggy, .haze, .smoky: return ("Foggy", "cloud.fog.fill")
+            case .breezy, .windy: return ("Windy", "wind")
+            case .drizzle: return ("Drizzle", "cloud.drizzle.fill")
+            case .heavyRain, .showers: return ("Rain", "cloud.rain.fill")
+            case .thunderstorms: return ("Thunderstorms", "cloud.bolt.rain.fill")
+            case .flurries, .snow, .sleet, .freezingDrizzle, .freezingRain, .mixedRainAndSleet, .mixedRainAndSnow, .mixedRainfall, .mixedSnowAndSleet, .hail:
+                return ("Snow / Mix", "cloud.snow.fill")
+            default: return ("Outdoor", "cloud.sun.fill")
+            }
+        }()
+        return WorkoutWeatherInfo(
+            temperatureCelsius: tempC,
+            humidityPercent: humidityPct,
+            conditionText: condText,
+            conditionSymbol: condSymbol,
+            sourceLabel: "Apple Health"
+        )
+    }
+    #endif
 
     /// Loads detailed per-sample time-series graphs (Heart Rate, Power, Speed) and GPS map coordinates
     /// (`HKWorkoutRoute`) from Apple Health for any imported workout.
@@ -568,8 +634,11 @@ public final class HealthKitSyncService: ObservableObject {
         case .coreStability:
             config.activityType = .coreTraining
             config.locationType = .indoor
-        case .walkingHiking:
+        case .walking:
             config.activityType = .walking
+            config.locationType = .outdoor
+        case .hiking:
+            config.activityType = .hiking
             config.locationType = .outdoor
         }
 
@@ -582,7 +651,7 @@ public final class HealthKitSyncService: ObservableObject {
             let distType: HKQuantityType?
             switch session.discipline {
             case .cycling: distType = HKQuantityType(.distanceCycling)
-            case .running, .walkingHiking: distType = HKQuantityType(.distanceWalkingRunning)
+            case .running, .walking, .hiking: distType = HKQuantityType(.distanceWalkingRunning)
             case .swimming: distType = HKQuantityType(.distanceSwimming)
             case .lifting, .physicalTherapy, .mobility, .pilates, .yoga, .coreStability: distType = nil
             }

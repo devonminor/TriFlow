@@ -894,37 +894,42 @@ public struct SpotifyRideMiniBar: View {
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button(action: onOpenPicker) {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     Image(systemName: "music.note")
-                        .font(.caption.bold())
+                        .font(.subheadline.bold())
                         .foregroundStyle(spotifyGreen)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 30, height: 30)
                         .background(spotifyGreen.opacity(0.18), in: Circle())
 
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(spotify.playback.hasTrack ? spotify.playback.trackTitle : "Spotify DJ")
-                            .font(.caption2.bold())
+                            .font(.caption.bold())
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(spotify.playback.hasTrack ? spotify.playback.artistName : "Tap to pick album")
-                            .font(.system(size: 9))
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             Spacer(minLength: 4)
 
             if spotify.isConnected {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Button {
                         Task { await spotify.previousTrack() }
                     } label: {
-                        Image(systemName: "backward.fill").font(.caption)
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
 
@@ -932,15 +937,22 @@ public struct SpotifyRideMiniBar: View {
                         Task { await spotify.togglePlayPause() }
                     } label: {
                         Image(systemName: spotify.playback.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(spotifyGreen)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 38, height: 38)
+                            .background(spotifyGreen, in: Circle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
 
                     Button {
                         Task { await spotify.nextTrack() }
                     } label: {
-                        Image(systemName: "forward.fill").font(.caption)
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
 
@@ -948,14 +960,22 @@ public struct SpotifyRideMiniBar: View {
                         Button {
                             Task { await spotify.adjustVolume(delta: -10) }
                         } label: {
-                            Image(systemName: "speaker.minus.fill").font(.caption2)
+                            Image(systemName: "speaker.minus.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.08), in: Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
 
                         Button {
                             Task { await spotify.adjustVolume(delta: 10) }
                         } label: {
-                            Image(systemName: "speaker.plus.fill").font(.caption2)
+                            Image(systemName: "speaker.plus.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.08), in: Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -963,18 +983,18 @@ public struct SpotifyRideMiniBar: View {
                 .foregroundStyle(.white)
             } else {
                 Button("Albums") { onOpenPicker() }
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(spotifyGreen.opacity(0.2), in: Capsule())
+                    .font(.caption.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(spotifyGreen.opacity(0.22), in: Capsule())
                     .foregroundStyle(spotifyGreen)
                     .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(spotifyGreen.opacity(0.32), lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.90), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(spotifyGreen.opacity(0.35), lineWidth: 1))
     }
 }
 

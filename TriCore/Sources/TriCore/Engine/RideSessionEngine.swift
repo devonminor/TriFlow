@@ -85,7 +85,7 @@ public final class RideSessionEngine: ObservableObject {
     ) {
         if let route { activeRoute = route }
         activeWorkout = workout
-        controlMode = workout != nil ? .erg : .sim
+        controlMode = workout != nil ? .erg : .freeRide
         if let world {
             worldMode = world
         } else if let route {
@@ -102,7 +102,7 @@ public final class RideSessionEngine: ObservableObject {
     ) {
         if let route { activeRoute = route }
         activeWorkout = workout
-        controlMode = mode ?? (workout != nil ? .erg : .sim)
+        controlMode = mode ?? (workout != nil ? .erg : .freeRide)
         if let world {
             worldMode = world
         } else {
@@ -222,7 +222,7 @@ public final class RideSessionEngine: ObservableObject {
 
     public func toggleERGOverride() {
         if controlMode == .erg {
-            setControlMode(.sim)
+            setControlMode(.freeRide)
         } else {
             setControlMode(.erg)
         }
@@ -501,28 +501,8 @@ public final class RideSessionEngine: ObservableObject {
                 applySIMControl(force: force)
             }
 
-        case .sim:
-            applySIMControl(force: force)
-
         case .freeRide:
-            if settings.virtualShifting.isEnabled {
-                // Flat-road virtual gearing so rider can shift freely and push any wattage
-                let cadence = max(65.0, telemetry.cadenceRPM)
-                let watts = VirtualShiftingEngine.targetWattsForVirtualGear(
-                    cadenceRPM: cadence,
-                    gear: virtualGear,
-                    gradePercent: 0.0,
-                    riderMassKg: settings.weightKg,
-                    bikeMassKg: settings.bikeWeightKg,
-                    config: settings.virtualShifting
-                )
-                if force || lastWrittenERGWatts == nil || abs(watts - (lastWrittenERGWatts ?? 0)) >= 3 {
-                    sensorManager.sendTargetPower(watts: watts)
-                    lastWrittenERGWatts = watts
-                }
-            } else {
-                sensorManager.sendResistance(percent: freeRideResistancePercent)
-            }
+            applySIMControl(force: force)
         }
     }
 

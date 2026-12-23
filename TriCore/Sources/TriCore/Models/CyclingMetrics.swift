@@ -52,9 +52,7 @@ public enum PowerZone: Int, Codable, CaseIterable, Sendable {
 public enum TrainerControlMode: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Trainer holds exact target watts (e.g., 180W) regardless of cadence.
     case erg
-    /// Route gradient simulation with 24-speed virtual shifting (for Zwift Cog) or real gears.
-    case sim
-    /// Manual percentage resistance (0–100%) / unrestricted free riding.
+    /// Unrestricted free riding with road-gradient resistance and 24-speed virtual shifting (for Zwift Cog) or real gears.
     case freeRide
 
     public var id: String { rawValue }
@@ -62,8 +60,17 @@ public enum TrainerControlMode: String, Codable, CaseIterable, Identifiable, Sen
     public var displayName: String {
         switch self {
         case .erg: return "ERG"
-        case .sim: return "SIM"
         case .freeRide: return "Free Ride"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if raw == "erg" {
+            self = .erg
+        } else {
+            self = .freeRide
         }
     }
 }

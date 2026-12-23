@@ -414,7 +414,8 @@ public final class TriFlowCloudSyncService: ObservableObject {
         if s.contains("pilates") { return .pilates }
         if s.contains("yoga") { return .yoga }
         if s.contains("core") { return .coreStability }
-        if s.contains("walk") || s.contains("hike") { return .walkingHiking }
+        if s.contains("hike") || s.contains("hik") { return .hiking }
+        if s.contains("walk") { return .walking }
         return .cycling
     }
 }

@@ -266,7 +266,7 @@ enum VisualCaptureHarness {
             store.rideEngine.startRide(
                 workout: nil,
                 route: prospect,
-                mode: .sim,
+                mode: .freeRide,
                 world: .liveMap3D
             )
             store.rideEngine.telemetry.distanceMeters = 450

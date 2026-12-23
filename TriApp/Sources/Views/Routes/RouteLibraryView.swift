@@ -152,7 +152,7 @@ public struct RouteLibraryView: View {
     }
 
     private func launch(route: RouteCourse, world: WorldDisplayMode) {
-        store.rideEngine.startRide(workout: nil, route: route, mode: .sim, world: world)
+        store.rideEngine.startRide(workout: nil, route: route, mode: .freeRide, world: world)
         store.selectedTab = .ride
         onSelectionComplete?()
     }

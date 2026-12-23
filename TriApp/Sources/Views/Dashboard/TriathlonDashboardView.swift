@@ -17,8 +17,16 @@ public struct TriathlonDashboardView: View {
     @EnvironmentObject private var store: TriFlowStore
     @Query(sort: \SavedRideEntity.startDate, order: .reverse) private var savedRides: [SavedRideEntity]
 
+    private enum ActivityFeedMode: String, CaseIterable, Identifiable {
+        case recent = "Recent Activities"
+        case upcoming = "Upcoming Activities"
+        var id: String { rawValue }
+    }
+
+    @State private var activityFeedMode: ActivityFeedMode = .recent
     @State private var selectedDisciplineFilter: TrainingDiscipline? = nil
     @State private var showAddRaceSheet = false
+    @State private var showQuickScheduleSheet = false
     @State private var selectedRaceForPlanner: ScheduledRace? = nil
     @State private var showWeeklyBreakdown = false
     @State private var selectedActivity: MultiSportSession? = nil
@@ -53,7 +61,8 @@ public struct TriathlonDashboardView: View {
                     activeCalories: estimatedKcal > 1 ? estimatedKcal : nil,
                     averagePowerWatts: ride.averagePowerWatts,
                     effortScore: ride.effortScore,
-                    source: "TriFlow"
+                    source: "TriFlow",
+                    isIndoor: true
                 )
             )
         }
@@ -144,6 +153,13 @@ public struct TriathlonDashboardView: View {
                 .environmentObject(store)
                 #if os(macOS)
                 .frame(minWidth: 440, minHeight: 520)
+                #endif
+        }
+        .sheet(isPresented: $showQuickScheduleSheet) {
+            ScheduleWorkoutSheet()
+                .environmentObject(store)
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 500)
                 #endif
         }
         .sheet(item: $selectedRaceForPlanner) { race in
@@ -614,31 +630,87 @@ public struct TriathlonDashboardView: View {
         }
     }
 
-    // MARK: - Recent Multi-Sport Activity Feed
+    // MARK: - Recent / Upcoming Multi-Sport Activity Feed (Dropdown Switcher)
+
+    private var upcomingWorkoutsList: [ScheduledWorkout] {
+        let todayKey = CalendarDayKey.key(for: Date())
+        return store.scheduledWorkouts
+            .filter { $0.dayKey >= todayKey && !$0.isCompleted }
+            .sorted { $0.dayKey < $1.dayKey }
+    }
 
     private var availableFilterDisciplines: [TrainingDiscipline] {
-        let present = Set(allSessions.map(\.discipline))
-        return TrainingDiscipline.allCases.filter { present.contains($0) }
+        switch activityFeedMode {
+        case .recent:
+            let present = Set(allSessions.map(\.discipline))
+            return TrainingDiscipline.allCases.filter { present.contains($0) }
+        case .upcoming:
+            let present = Set(upcomingWorkoutsList.map(\.discipline))
+            return TrainingDiscipline.allCases.filter { present.contains($0) }
+        }
     }
 
     private var recentActivitySection: some View {
-        let filtered = selectedDisciplineFilter == nil
+        let filteredRecent = selectedDisciplineFilter == nil
             ? allSessions
             : allSessions.filter { $0.discipline == selectedDisciplineFilter }
+        let filteredUpcoming = selectedDisciplineFilter == nil
+            ? upcomingWorkoutsList
+            : upcomingWorkoutsList.filter { $0.discipline == selectedDisciplineFilter }
         let filterOptions = availableFilterDisciplines
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text((selectedDisciplineFilter.map { "RECENT \($0.displayName.uppercased())" } ?? "RECENT ACTIVITY"))
-                    .font(.caption.bold())
-                    .tracking(1.2)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                NavigationLink("All Activity") {
-                    AllActivityView(initialSessions: allSessions)
+                Menu {
+                    ForEach(ActivityFeedMode.allCases) { mode in
+                        Button {
+                            withAnimation(.spring(response: 0.25)) {
+                                activityFeedMode = mode
+                                selectedDisciplineFilter = nil
+                            }
+                        } label: {
+                            if activityFeedMode == mode {
+                                Label(mode.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(mode.rawValue)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(feedHeaderTitle)
+                            .font(.caption.bold())
+                            .tracking(1.1)
+                            .foregroundStyle(.white)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(TriTheme.electricCyan)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
                 }
-                .font(.caption.bold())
-                .foregroundStyle(TriTheme.electricCyan)
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if activityFeedMode == .recent {
+                    NavigationLink("All Activity") {
+                        AllActivityView(initialSessions: allSessions)
+                    }
+                    .font(.caption.bold())
+                    .foregroundStyle(TriTheme.electricCyan)
+                } else {
+                    Button {
+                        showQuickScheduleSheet = true
+                    } label: {
+                        Label("Schedule", systemImage: "plus")
+                            .font(.caption.bold())
+                            .foregroundStyle(TriTheme.electricCyan)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             if filterOptions.count > 1 {
@@ -666,30 +738,186 @@ public struct TriathlonDashboardView: View {
                 }
             }
 
-            if filtered.isEmpty {
-                TriGlassCard {
-                    VStack(spacing: 8) {
-                        Image(systemName: "figure.mixed.cardio")
-                            .font(.title2)
-                            .foregroundStyle(TriTheme.electricCyan)
-                        Text("No sessions logged yet")
-                            .font(.subheadline.bold())
-                        Text("Start a ride on your Wahoo KICKR CORE II or sync workouts automatically from Apple Watch.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+            if activityFeedMode == .recent {
+                if filteredRecent.isEmpty {
+                    TriGlassCard {
+                        VStack(spacing: 8) {
+                            Image(systemName: "figure.mixed.cardio")
+                                .font(.title2)
+                                .foregroundStyle(TriTheme.electricCyan)
+                            Text("No sessions logged yet")
+                                .font(.subheadline.bold())
+                            Text("Start a ride on your Wahoo KICKR CORE II or sync workouts automatically from Apple Watch.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(filteredRecent.prefix(10)) { session in
+                            activityRow(session)
+                        }
+                    }
                 }
             } else {
-                VStack(spacing: 12) {
-                    ForEach(filtered.prefix(10)) { session in
-                        activityRow(session)
+                if filteredUpcoming.isEmpty {
+                    TriGlassCard {
+                        VStack(spacing: 10) {
+                            Image(systemName: "calendar.badge.plus")
+                                .font(.title2)
+                                .foregroundStyle(TriTheme.electricCyan)
+                            Text("No upcoming workouts scheduled")
+                                .font(.subheadline.bold())
+                            Text("Schedule a workout manually or ask Claude / Antigravity via Remote MCP to build your upcoming week.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            HStack(spacing: 10) {
+                                Button {
+                                    showQuickScheduleSheet = true
+                                } label: {
+                                    Label("Add Workout", systemImage: "plus")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(TriTheme.electricCyan, in: Capsule())
+                                        .foregroundStyle(.black)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    showAIScheduleSheet = true
+                                } label: {
+                                    Label("AI Plan", systemImage: "sparkles")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white.opacity(0.12), in: Capsule())
+                                        .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(filteredUpcoming.prefix(10)) { workout in
+                            upcomingWorkoutRow(workout)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private var feedHeaderTitle: String {
+        switch activityFeedMode {
+        case .recent:
+            return selectedDisciplineFilter.map { "RECENT \($0.displayName.uppercased())" } ?? "RECENT ACTIVITIES"
+        case .upcoming:
+            return selectedDisciplineFilter.map { "UPCOMING \($0.displayName.uppercased())" } ?? "UPCOMING ACTIVITIES"
+        }
+    }
+
+    private func upcomingDateBadge(for dayKey: String) -> String {
+        let todayKey = CalendarDayKey.key(for: Date())
+        if dayKey == todayKey { return "Today" }
+        if let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()),
+           dayKey == CalendarDayKey.key(for: tomorrow) {
+            return "Tomorrow"
+        }
+        if let date = CalendarDayKey.date(from: dayKey) {
+            return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        }
+        return dayKey
+    }
+
+    private func upcomingWorkoutRow(_ workout: ScheduledWorkout) -> some View {
+        let color = TriTheme.color(for: workout.discipline)
+
+        return Button {
+            selectedDayKey = CalendarDaySelection(id: workout.dayKey)
+        } label: {
+            TriGlassCard {
+                HStack(spacing: 12) {
+                    Image(systemName: workout.discipline.systemImage)
+                        .font(.headline)
+                        .foregroundStyle(color)
+                        .frame(width: 40, height: 40)
+                        .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(workout.title)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if workout.isSyncedToAppleFitness {
+                                Image(systemName: "applewatch.radiowaves.left.and.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(TriTheme.runEmerald)
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            Text(upcomingDateBadge(for: workout.dayKey))
+                                .fontWeight(.semibold)
+                                .foregroundStyle(color)
+                            Text("• \(workout.plannedDurationMinutes) min")
+                            if let watts = workout.targetPowerWatts {
+                                Text("• \(watts)W")
+                                    .foregroundStyle(TriTheme.electricCyan)
+                            } else if let dist = workout.plannedDistanceMeters, dist >= 50 {
+                                if workout.discipline == .swimming {
+                                    Text("• \(units == .imperial ? "\(Int((dist * 1.09361).rounded())) yd" : "\(Int(dist.rounded())) m")")
+                                } else {
+                                    Text(String(format: "• %.1f %@", units.formatDistance(meters: dist), units.distanceSymbol))
+                                }
+                            } else if !workout.targetIntensityLabel.isEmpty {
+                                Text("• \(workout.targetIntensityLabel)")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if workout.discipline == .cycling {
+                        Button {
+                            store.launchScheduledCyclingWorkout(workout)
+                        } label: {
+                            Label("Ride", systemImage: "bolt.fill")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(color, in: Capsule())
+                                .foregroundStyle(.black)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text(workout.sourceAI)
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func disciplineFilterChip(
@@ -743,7 +971,15 @@ public struct TriathlonDashboardView: View {
                             .lineLimit(1)
                     }
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        if let envLabel = session.environmentLabel, let envIcon = session.environmentSymbol {
+                            Label(envLabel, systemImage: envIcon)
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(session.isIndoor == true ? .secondary : TriTheme.electricCyan)
+                        }
                         Text("\(Int((session.durationSeconds / 60.0).rounded())) min")
                         if let dist = session.distanceMeters, dist > 10 {
                             if session.discipline == .swimming {
@@ -754,6 +990,11 @@ public struct TriathlonDashboardView: View {
                         }
                         if let watts = session.averagePowerWatts {
                             Text("\(watts)W")
+                        }
+                        if let weather = session.weather {
+                            Label(weather.formattedTemperature(unitSystem: units), systemImage: weather.conditionSymbol)
+                                .font(.caption2.bold())
+                                .foregroundStyle(.white.opacity(0.85))
                         }
                         Spacer(minLength: 0)
                         if let effort = session.effortScore {
@@ -803,6 +1044,7 @@ private struct MultiSportActivityDetailSheet: View {
     @State private var telemetry = WorkoutTelemetryDetail()
     @State private var isLoadingTelemetry = true
     @State private var selectedChartTab: ActivityGraphTab = .heartRate
+    @State private var resolvedWeather: WorkoutWeatherInfo? = nil
 
     private enum ActivityGraphTab: String, CaseIterable, Identifiable {
         case heartRate = "HR"
@@ -887,7 +1129,7 @@ private struct MultiSportActivityDetailSheet: View {
             let speedMps = dist / session.durationSeconds
             let disp = units.formatSpeed(metersPerSecond: speedMps)
             return ("AVG SPEED", String(format: "%.1f %@", disp, units.speedSymbol))
-        case .running, .walkingHiking:
+        case .running, .walking, .hiking:
             let unitDist = units.formatDistance(meters: dist)
             guard unitDist > 0.01 else { return nil }
             let secPerUnit = session.durationSeconds / unitDist
@@ -930,10 +1172,20 @@ private struct MultiSportActivityDetailSheet: View {
                                 .background(accent, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(session.discipline.displayName.uppercased())
-                                    .font(.caption2.bold())
-                                    .tracking(1.1)
-                                    .foregroundStyle(accent)
+                                HStack(spacing: 6) {
+                                    Text(session.discipline.displayName.uppercased())
+                                        .font(.caption2.bold())
+                                        .tracking(1.1)
+                                        .foregroundStyle(accent)
+                                    if let envLabel = session.environmentLabel, let envIcon = session.environmentSymbol {
+                                        Label(envLabel, systemImage: envIcon)
+                                            .font(.system(size: 10, weight: .bold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Color.white.opacity(0.10), in: Capsule())
+                                            .foregroundStyle(session.isIndoor == true ? .white.opacity(0.85) : TriTheme.electricCyan)
+                                    }
+                                }
                                 Text(session.title)
                                     .font(.title3.bold())
                                     .fixedSize(horizontal: false, vertical: true)
@@ -942,6 +1194,52 @@ private struct MultiSportActivityDetailSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
+                        }
+                    }
+
+                    // Outdoor Weather & Environment Card
+                    if let weather = resolvedWeather ?? session.weather {
+                        TriGlassCard(accent: TriTheme.electricCyan) {
+                            HStack(spacing: 12) {
+                                Image(systemName: weather.conditionSymbol)
+                                    .font(.title2)
+                                    .symbolRenderingMode(.multicolor)
+                                    .frame(width: 42, height: 42)
+                                    .background(TriTheme.electricCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(weather.sourceLabel.uppercased())
+                                            .font(.system(size: 9, weight: .bold))
+                                            .tracking(0.8)
+                                            .foregroundStyle(TriTheme.electricCyan)
+                                        if let envLabel = session.environmentLabel {
+                                            Text("• \(envLabel)")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    HStack(spacing: 8) {
+                                        Text(weather.formattedTemperature(unitSystem: units))
+                                            .font(.headline.bold().monospacedDigit())
+                                            .foregroundStyle(.white)
+                                        Text(weather.conditionText)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.white.opacity(0.85))
+                                    }
+                                    HStack(spacing: 10) {
+                                        if let hum = weather.humidityPercent {
+                                            Label("\(hum)% humidity", systemImage: "humidity.fill")
+                                        }
+                                        if let wind = weather.formattedWind(unitSystem: units) {
+                                            Label(wind, systemImage: "wind")
+                                        }
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }
                         }
                     }
 
@@ -1080,6 +1378,16 @@ private struct MultiSportActivityDetailSheet: View {
                     selectedChartTab = firstTab
                 }
                 isLoadingTelemetry = false
+
+                if let existing = session.weather {
+                    resolvedWeather = existing
+                } else {
+                    let coord = routeMapCoordinates.first
+                    resolvedWeather = await WorkoutWeatherService.shared.weatherForPastWorkout(
+                        date: session.startDate,
+                        coordinate: coord
+                    )
+                }
             }
         }
     }
@@ -1184,6 +1492,8 @@ private struct MultiSportActivityDetailSheet: View {
         let minVal = vals.min() ?? 0
         let avgVal = vals.isEmpty ? 0 : vals.reduce(0, +) / Double(vals.count)
         let maxVal = vals.max() ?? 0
+        let minX = points.first?.elapsedMinutes ?? 0
+        let maxX = max(minX + 0.1, points.last?.elapsedMinutes ?? 1.0)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
@@ -1208,8 +1518,9 @@ private struct MultiSportActivityDetailSheet: View {
                 .foregroundStyle(color)
                 .lineStyle(StrokeStyle(lineWidth: 2))
             }
+            .chartXScale(domain: minX...maxX)
             .chartXAxisLabel("Minutes")
-            .frame(height: 185)
+            .frame(height: 205)
         }
     }
 
@@ -1221,6 +1532,8 @@ private struct MultiSportActivityDetailSheet: View {
         let vals = displayPoints.map(\.value)
         let avgVal = vals.isEmpty ? 0 : vals.reduce(0, +) / Double(vals.count)
         let maxVal = vals.max() ?? 0
+        let minX = displayPoints.first?.elapsedMinutes ?? 0
+        let maxX = max(minX + 0.1, displayPoints.last?.elapsedMinutes ?? 1.0)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
@@ -1244,8 +1557,9 @@ private struct MultiSportActivityDetailSheet: View {
                 .foregroundStyle(TriTheme.runEmerald)
                 .lineStyle(StrokeStyle(lineWidth: 2))
             }
+            .chartXScale(domain: minX...maxX)
             .chartXAxisLabel("Minutes")
-            .frame(height: 185)
+            .frame(height: 205)
         }
     }
 

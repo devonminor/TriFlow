@@ -42,29 +42,17 @@ public struct VirtualWorldSceneView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .topTrailing) {
-            SceneKitWorldRepresentable(
-                route: route,
-                theme: theme,
-                speedMPS: speedMPS,
-                cadenceRPM: cadenceRPM,
-                gradePercent: gradePercent,
-                distanceMeters: distanceMeters,
-                powerZoneHex: powerZoneHex,
-                showUpcomingGate: showUpcomingGate,
-                isRiding: isRiding
-            )
-
-            // Compact slope horizon pill so climbers immediately see upcoming elevation + live grade
-            UpcomingSlopePill(
-                route: route,
-                distanceMeters: distanceMeters,
-                currentGradePercent: gradePercent
-            )
-            .padding(.top, 64)
-            .padding(.trailing, 14)
-            .allowsHitTesting(false)
-        }
+        SceneKitWorldRepresentable(
+            route: route,
+            theme: theme,
+            speedMPS: speedMPS,
+            cadenceRPM: cadenceRPM,
+            gradePercent: gradePercent,
+            distanceMeters: distanceMeters,
+            powerZoneHex: powerZoneHex,
+            showUpcomingGate: showUpcomingGate,
+            isRiding: isRiding
+        )
     }
 }
 
@@ -557,17 +545,30 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         cameraNode.position = SCNVector3(0, SCNFloat(camHeight), 3.8)
         cameraNode.eulerAngles = SCNVector3(SCNFloat(camPitch), 0, 0)
 
-        // Position roadside trees/buttes strictly onto the contoured road spine height!
+        // Position roadside trees/buttes continuously onto exact route terrain height (zero segment snapping or bouncing!)
         let propLoopLen = 240.0
+        let maxSpineIdx = max(0, spinePoints.count - 1)
         for item in sceneryProps {
-            let rawZ = 8.0 - (item.zAnchorOffset - baseDistance).truncatingRemainder(dividingBy: propLoopLen)
-            let wrappedZ = rawZ > 10.0 ? rawZ - propLoopLen : (rawZ < -propLoopLen + 10.0 ? rawZ + propLoopLen : rawZ)
-            let aheadDist = max(0, 2.0 - wrappedZ)
-            let segIdx = min(spinePoints.count - 1, max(0, Int(aheadDist / roadSegmentLength)))
-            let sp = spinePoints[segIdx]
+            var relDist = (item.zAnchorOffset - baseDistance).truncatingRemainder(dividingBy: propLoopLen)
+            if relDist < 0 { relDist += propLoopLen }
+            let wrappedZ = 8.0 - relDist // continuously scrolls from -232.0 toward +8.0
+            let aheadDist = max(0.0, 2.0 - wrappedZ)
+
+            // Sample continuous elevation directly from the route (never quantized to 6m segments)
+            let propPt = route.point(atDistance: max(0.0, baseDistance + aheadDist))
+            let exactY = (propPt.elevationMeters - baseElev) * elevExaggeration
+
+            // Smoothly interpolate lateral road curve X between adjacent spine points
+            let exactIdx = max(0.0, min(Double(maxSpineIdx), (aheadDist + subOffset) / roadSegmentLength))
+            let i0 = Int(floor(exactIdx))
+            let i1 = min(maxSpineIdx, i0 + 1)
+            let frac = exactIdx - Double(i0)
+            let interpX = spinePoints[i0].x + (spinePoints[i1].x - spinePoints[i0].x) * frac
+
+            // Embed trunk base firmly into the flush grass embankment so trees never float or bob
             item.node.position = SCNVector3(
-                SCNFloat(sp.x + item.lateralOffset),
-                SCNFloat(sp.y - 0.15),
+                SCNFloat(interpX + item.lateralOffset),
+                SCNFloat(exactY - 0.26),
                 SCNFloat(wrappedZ)
             )
         }
@@ -578,16 +579,26 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             m.position.y = SCNFloat(baseY)
         }
 
-        // Update glowing interval gate arch positioned directly on the contoured road!
+        // Update glowing interval gate arch positioned smoothly on the contoured road!
         if let gateNode {
             gateNode.isHidden = !showGate
             if showGate {
                 let gateSpacing = 120.0
-                let distToGate = gateSpacing - baseDistance.truncatingRemainder(dividingBy: gateSpacing)
-                let segIdx = min(spinePoints.count - 1, max(0, Int(distToGate / roadSegmentLength)))
-                let sp = spinePoints[segIdx]
-                gateNode.position = SCNVector3(SCNFloat(sp.x), SCNFloat(sp.y), SCNFloat(sp.z))
-                gateNode.eulerAngles = SCNVector3(SCNFloat(sp.pitch), SCNFloat(sp.yaw), 0)
+                var distToGate = gateSpacing - baseDistance.truncatingRemainder(dividingBy: gateSpacing)
+                if distToGate < 0 { distToGate += gateSpacing }
+                let gateZ = 2.0 - distToGate
+                let gatePt = route.point(atDistance: max(0.0, baseDistance + distToGate))
+                let gateY = (gatePt.elevationMeters - baseElev) * elevExaggeration
+                let exactIdx = max(0.0, min(Double(maxSpineIdx), (distToGate + subOffset) / roadSegmentLength))
+                let i0 = Int(floor(exactIdx))
+                let i1 = min(maxSpineIdx, i0 + 1)
+                let frac = exactIdx - Double(i0)
+                let gateX = spinePoints[i0].x + (spinePoints[i1].x - spinePoints[i0].x) * frac
+                let gatePitch = spinePoints[i0].pitch + (spinePoints[i1].pitch - spinePoints[i0].pitch) * frac
+                let gateYaw = spinePoints[i0].yaw + (spinePoints[i1].yaw - spinePoints[i0].yaw) * frac
+
+                gateNode.position = SCNVector3(SCNFloat(gateX), SCNFloat(gateY), SCNFloat(gateZ))
+                gateNode.eulerAngles = SCNVector3(SCNFloat(gatePitch), SCNFloat(gateYaw), 0)
                 let zCol = colorFromHex(zoneHex)
                 gateMaterial.diffuse.contents = zCol
                 gateMaterial.emission.contents = zCol
@@ -686,16 +697,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             chevR.isHidden = true
             root.addChildNode(chevR)
 
-            // Flanking 3D hillside embankments (tilted gently upward on outsides to create rich valley/hill depth)
+            // Flanking 3D grass/terrain shoulders flush with asphalt so trees stay solidly rooted
             let bankGeo = SCNBox(width: 55.0, height: 0.4, length: CGFloat(roadSegmentLength + 0.8), chamferRadius: 0)
             let leftBank = SCNNode(geometry: bankGeo)
-            leftBank.position = SCNVector3(-31.2, -0.35, -SCNFloat(roadSegmentLength / 2.0))
-            leftBank.eulerAngles = SCNVector3(0, 0, -0.05)
+            leftBank.position = SCNVector3(-31.2, -0.26, -SCNFloat(roadSegmentLength / 2.0))
             root.addChildNode(leftBank)
 
             let rightBank = SCNNode(geometry: bankGeo)
-            rightBank.position = SCNVector3(31.2, -0.35, -SCNFloat(roadSegmentLength / 2.0))
-            rightBank.eulerAngles = SCNVector3(0, 0, 0.05)
+            rightBank.position = SCNVector3(31.2, -0.26, -SCNFloat(roadSegmentLength / 2.0))
             root.addChildNode(rightBank)
 
             // Roadside speed/marker posts
