@@ -243,6 +243,38 @@ public struct SettingsView: View {
                 Stepper("Cycling: \(store.settings.weeklyTargets.bikeSessionsPerWeek)× / wk", value: $store.settings.weeklyTargets.bikeSessionsPerWeek, in: 0...7)
             }
 
+            Section {
+                ForEach(TrainingDiscipline.supportDisciplines) { discipline in
+                    let enabledBinding = Binding<Bool>(
+                        get: { store.settings.weeklyTargets.isEnabled(discipline) },
+                        set: { store.settings.weeklyTargets.setEnabled($0, for: discipline) }
+                    )
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(isOn: enabledBinding) {
+                            Label(discipline.displayName, systemImage: discipline.systemImage)
+                        }
+                        if store.settings.weeklyTargets.isEnabled(discipline) {
+                            let targetVal = store.settings.weeklyTargets.target(for: discipline)
+                            Stepper(
+                                targetVal == 0 ? "Weekly Goal: Track Only" : "Weekly Goal: \(targetVal)× / wk",
+                                value: Binding<Int>(
+                                    get: { store.settings.weeklyTargets.target(for: discipline) },
+                                    set: { store.settings.weeklyTargets.setTarget($0, for: discipline) }
+                                ),
+                                in: 0...7
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: {
+                Text("Recovery & Support Disciplines")
+            } footer: {
+                Text("Toggle which extra disciplines show on your Training tab and optional weekly targets (leave at 'Track Only' to log without adding to your weekly goal ring).")
+            }
+
             if BuildSimulationPolicy.isSimulationAllowedInThisBuild {
                 Section {
                     Toggle("Allow Trainer & Polar H10 Simulation", isOn: $store.settings.allowSimulatedTrainer)

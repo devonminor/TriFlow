@@ -70,8 +70,7 @@ public struct TriathlonDashboardView: View {
     }
 
     private var totalWeeklyGoal: Int {
-        let t = store.settings.weeklyTargets
-        return max(1, t.strengthSessionsPerWeek + t.swimSessionsPerWeek + t.runSessionsPerWeek + t.bikeSessionsPerWeek)
+        store.settings.weeklyTargets.totalActiveWeeklyGoal
     }
 
     private func countThisWeek(for discipline: TrainingDiscipline) -> Int {
@@ -86,7 +85,7 @@ public struct TriathlonDashboardView: View {
     }
 
     private var recommendedNextDiscipline: TrainingDiscipline {
-        let order: [TrainingDiscipline] = [.cycling, .lifting, .running, .swimming]
+        let order: [TrainingDiscipline] = TrainingDiscipline.coreTriathlon
         return order.max { a, b in
             let remA = a.weeklyTarget(from: store.settings.weeklyTargets) - countThisWeek(for: a)
             let remB = b.weeklyTarget(from: store.settings.weeklyTargets) - countThisWeek(for: b)
@@ -99,6 +98,9 @@ public struct TriathlonDashboardView: View {
             VStack(alignment: .leading, spacing: 24) {
                 headerCard
                 disciplinesGrid
+                if !store.settings.weeklyTargets.enabledSupportDisciplines.isEmpty {
+                    recoverySupportSection
+                }
                 TrainingCalendarCard(
                     completedSessions: allSessions,
                     onSelectCompletedSession: { selectedActivity = $0 },
@@ -257,9 +259,91 @@ public struct TriathlonDashboardView: View {
             }
 
             LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(TrainingDiscipline.allCases) { discipline in
+                ForEach(TrainingDiscipline.coreTriathlon) { discipline in
                     disciplineCard(discipline)
                 }
+            }
+        }
+    }
+
+    // MARK: - Recovery & Support Disciplines (Toggleable in Settings)
+
+    private var recoverySupportSection: some View {
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        let active = store.settings.weeklyTargets.enabledSupportDisciplines
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("RECOVERY & SUPPORT")
+                    .font(.caption.bold())
+                    .tracking(1.2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("Customize in Settings")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(active) { discipline in
+                    supportDisciplineCard(discipline)
+                }
+            }
+        }
+    }
+
+    private func supportDisciplineCard(_ discipline: TrainingDiscipline) -> some View {
+        let done = countThisWeek(for: discipline)
+        let goal = store.settings.weeklyTargets.target(for: discipline)
+        let mins = minutesThisWeek(for: discipline)
+        let color = TriTheme.color(for: discipline)
+        let isSelected = selectedDisciplineFilter == discipline
+
+        return TriGlassCard(accent: isSelected ? color : nil) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: discipline.systemImage)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(color)
+                        .frame(width: 30, height: 30)
+                        .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Spacer(minLength: 4)
+                    if goal > 0 {
+                        Text("\(done)/\(goal)")
+                            .font(.system(size: 16, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(done >= goal ? TriTheme.runEmerald : .white)
+                    } else {
+                        Text("\(done)×")
+                            .font(.system(size: 16, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(done > 0 ? color : .secondary)
+                    }
+                }
+
+                Text(discipline.displayName)
+                    .font(.caption.bold())
+                    .lineLimit(1)
+
+                HStack {
+                    Text("\(mins) min")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("+ Log") { quickLogDiscipline = discipline }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(color.opacity(0.22), in: Capsule())
+                        .foregroundStyle(color)
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+        .onTapGesture {
+            withAnimation(.spring(response: 0.25)) {
+                selectedDisciplineFilter = (selectedDisciplineFilter == discipline) ? nil : discipline
             }
         }
     }
@@ -522,7 +606,7 @@ private struct QuickLogSessionSheet: View {
                 Section("Session Details") {
                     TextField("Title", text: $title)
                     Stepper("Duration: \(durationMinutes) min", value: $durationMinutes, in: 5...300, step: 5)
-                    if discipline == .running {
+                    if discipline == .running || discipline == .walkingHiking {
                         Stepper(
                             String(format: "Distance: %.1f %@", distanceInput, units.distanceSymbol),
                             value: $distanceInput,
@@ -537,7 +621,7 @@ private struct QuickLogSessionSheet: View {
                             step: 100
                         )
                     }
-                    TextField("Notes (e.g., sets/reps, intervals, splits)", text: $notes, axis: .vertical)
+                    TextField("Notes (e.g., sets/reps, exercises, splits)", text: $notes, axis: .vertical)
                         .lineLimit(2...4)
                 }
 
@@ -563,6 +647,7 @@ private struct QuickLogSessionSheet: View {
             .onAppear {
                 title = "\(discipline.displayName) Session"
                 if discipline == .running { distanceInput = 4.0 }
+                if discipline == .walkingHiking { distanceInput = 2.5 }
                 if discipline == .swimming { distanceInput = 1500 }
             }
             .toolbar {
@@ -584,7 +669,7 @@ private struct QuickLogSessionSheet: View {
         defer { isSaving = false }
 
         let distanceMeters: Double?
-        if discipline == .running && distanceInput > 0 {
+        if (discipline == .running || discipline == .walkingHiking) && distanceInput > 0 {
             distanceMeters = units == .imperial ? distanceInput * 1609.344 : distanceInput * 1000.0
         } else if discipline == .swimming && distanceInput > 0 {
             distanceMeters = units == .imperial ? distanceInput / 1.09361 : distanceInput
@@ -723,7 +808,7 @@ private struct MultiSportActivityDetailSheet: View {
             let speedMps = dist / session.durationSeconds
             let disp = units.formatSpeed(metersPerSecond: speedMps)
             return ("AVG SPEED", String(format: "%.1f %@", disp, units.speedSymbol))
-        case .running:
+        case .running, .walkingHiking:
             let unitDist = units.formatDistance(meters: dist)
             guard unitDist > 0.01 else { return nil }
             let secPerUnit = session.durationSeconds / unitDist
@@ -737,7 +822,7 @@ private struct MultiSportActivityDetailSheet: View {
             let mins = Int(secPer100) / 60
             let secs = Int(secPer100) % 60
             return ("SWIM PACE", String(format: "%d:%02d /100%@", mins, secs, units == .imperial ? "yd" : "m"))
-        case .lifting:
+        case .lifting, .physicalTherapy, .mobility, .pilates, .yoga, .coreStability:
             return nil
         }
     }

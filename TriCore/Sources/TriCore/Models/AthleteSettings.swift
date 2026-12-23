@@ -116,23 +116,96 @@ public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Weekly triathlon & strength schedule targets.
+/// Weekly triathlon, strength, and toggleable recovery/support schedule targets.
 public struct WeeklyTrainingTargets: Codable, Equatable, Sendable {
     public var strengthSessionsPerWeek: Int
     public var swimSessionsPerWeek: Int
     public var runSessionsPerWeek: Int
     public var bikeSessionsPerWeek: Int
+    /// Recovery & support disciplines shown on the Training Hub (toggleable in Settings).
+    public var enabledSupportDisciplines: [TrainingDiscipline]
+    /// Optional weekly session targets per support discipline (keyed by `discipline.rawValue`; 0 = track only).
+    public var supportWeeklyTargets: [String: Int]
 
     public init(
         strengthSessionsPerWeek: Int = 4,
         swimSessionsPerWeek: Int = 3,
         runSessionsPerWeek: Int = 3,
-        bikeSessionsPerWeek: Int = 2
+        bikeSessionsPerWeek: Int = 2,
+        enabledSupportDisciplines: [TrainingDiscipline] = TrainingDiscipline.supportDisciplines,
+        supportWeeklyTargets: [String: Int] = [:]
     ) {
         self.strengthSessionsPerWeek = strengthSessionsPerWeek
         self.swimSessionsPerWeek = swimSessionsPerWeek
         self.runSessionsPerWeek = runSessionsPerWeek
         self.bikeSessionsPerWeek = bikeSessionsPerWeek
+        self.enabledSupportDisciplines = enabledSupportDisciplines
+        self.supportWeeklyTargets = supportWeeklyTargets
+    }
+
+    public func isEnabled(_ discipline: TrainingDiscipline) -> Bool {
+        if discipline.isCoreTriathlon { return true }
+        return enabledSupportDisciplines.contains(discipline)
+    }
+
+    public mutating func setEnabled(_ enabled: Bool, for discipline: TrainingDiscipline) {
+        guard !discipline.isCoreTriathlon else { return }
+        if enabled {
+            if !enabledSupportDisciplines.contains(discipline) {
+                enabledSupportDisciplines.append(discipline)
+                // Preserve canonical display order
+                enabledSupportDisciplines.sort { a, b in
+                    (TrainingDiscipline.supportDisciplines.firstIndex(of: a) ?? 99) <
+                    (TrainingDiscipline.supportDisciplines.firstIndex(of: b) ?? 99)
+                }
+            }
+        } else {
+            enabledSupportDisciplines.removeAll { $0 == discipline }
+        }
+    }
+
+    public func target(for discipline: TrainingDiscipline) -> Int {
+        switch discipline {
+        case .cycling: return bikeSessionsPerWeek
+        case .lifting: return strengthSessionsPerWeek
+        case .swimming: return swimSessionsPerWeek
+        case .running: return runSessionsPerWeek
+        default: return max(0, supportWeeklyTargets[discipline.rawValue] ?? 0)
+        }
+    }
+
+    public mutating func setTarget(_ count: Int, for discipline: TrainingDiscipline) {
+        let clamped = max(0, min(7, count))
+        switch discipline {
+        case .cycling: bikeSessionsPerWeek = clamped
+        case .lifting: strengthSessionsPerWeek = clamped
+        case .swimming: swimSessionsPerWeek = clamped
+        case .running: runSessionsPerWeek = clamped
+        default: supportWeeklyTargets[discipline.rawValue] = clamped
+        }
+    }
+
+    /// Total weekly session goal across Core 4 + any enabled support disciplines with a target > 0.
+    public var totalActiveWeeklyGoal: Int {
+        let core = strengthSessionsPerWeek + swimSessionsPerWeek + runSessionsPerWeek + bikeSessionsPerWeek
+        let support = enabledSupportDisciplines.reduce(0) { $0 + target(for: $1) }
+        return max(1, core + support)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case strengthSessionsPerWeek, swimSessionsPerWeek, runSessionsPerWeek, bikeSessionsPerWeek
+        case enabledSupportDisciplines, supportWeeklyTargets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.strengthSessionsPerWeek = try c.decodeIfPresent(Int.self, forKey: .strengthSessionsPerWeek) ?? 4
+        self.swimSessionsPerWeek = try c.decodeIfPresent(Int.self, forKey: .swimSessionsPerWeek) ?? 3
+        self.runSessionsPerWeek = try c.decodeIfPresent(Int.self, forKey: .runSessionsPerWeek) ?? 3
+        self.bikeSessionsPerWeek = try c.decodeIfPresent(Int.self, forKey: .bikeSessionsPerWeek) ?? 2
+        self.enabledSupportDisciplines = try c.decodeIfPresent([TrainingDiscipline].self, forKey: .enabledSupportDisciplines)
+            ?? TrainingDiscipline.supportDisciplines
+        self.supportWeeklyTargets = try c.decodeIfPresent([String: Int].self, forKey: .supportWeeklyTargets) ?? [:]
     }
 }
 

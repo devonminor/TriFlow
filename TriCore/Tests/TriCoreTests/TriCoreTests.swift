@@ -471,6 +471,54 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(fromLink.workouts[0].discipline, .swimming)
         XCTAssertEqual(fromLink.sourceLabel, "ChatGPT")
     }
+
+    func testRecoverySupportDisciplinesAndRaceScheduling() throws {
+        XCTAssertEqual(TrainingDiscipline.coreTriathlon.count, 4)
+        XCTAssertEqual(TrainingDiscipline.supportDisciplines.count, 6)
+        XCTAssertEqual(TrainingDiscipline.allCases.count, 10)
+
+        var targets = WeeklyTrainingTargets()
+        XCTAssertTrue(targets.isEnabled(.physicalTherapy))
+        XCTAssertTrue(targets.isEnabled(.mobility))
+        XCTAssertTrue(targets.isEnabled(.pilates))
+        XCTAssertEqual(targets.totalActiveWeeklyGoal, 12) // 4 + 3 + 3 + 2 (support defaults to Track Only)
+
+        targets.setTarget(2, for: .physicalTherapy)
+        targets.setEnabled(false, for: .yoga)
+        XCTAssertFalse(targets.isEnabled(.yoga))
+        XCTAssertEqual(targets.totalActiveWeeklyGoal, 14)
+
+        // Verify ScheduledRace countdown (e.g. April 25, 2027) and AI prompt integration
+        let race = ScheduledRace(
+            dayKey: "2027-04-25",
+            name: "Spring Target Race",
+            category: .olympicTri,
+            priority: "A",
+            location: "Brooklyn, NY",
+            goalTime: "2:25:00"
+        )
+        let ref = CalendarDayKey.date(from: "2026-12-23")!
+        XCTAssertEqual(race.daysUntil(from: ref), 123)
+
+        var settings = AthleteSettings(firstName: "Devon", lastName: "Minor", ftpWatts: 196)
+        settings.weeklyTargets = targets
+        let prompt = AIScheduleImporter.buildExternalAIPrompt(
+            settings: settings,
+            startDate: ref,
+            horizonDays: 14,
+            existingStatuses: [],
+            upcomingRaces: [race]
+        )
+        XCTAssertTrue(prompt.contains("2027-04-25"))
+        XCTAssertTrue(prompt.contains("Spring Target Race"))
+        XCTAssertTrue(prompt.contains("Physical Therapy"))
+        XCTAssertTrue(prompt.contains("pilates"))
+
+        let parsedSupport = try AIScheduleImporter.parse(rawText: #"{"workouts":[{"date":"2026-12-24","discipline":"physical_therapy","title":"Hip & Glute PT","duration_minutes":30},{"date":"2026-12-25","discipline":"pilates","title":"Core Reformer Pilates","duration_minutes":45}]}"#)
+        XCTAssertEqual(parsedSupport.workouts.count, 2)
+        XCTAssertEqual(parsedSupport.workouts[0].discipline, .physicalTherapy)
+        XCTAssertEqual(parsedSupport.workouts[1].discipline, .pilates)
+    }
 }
 
 

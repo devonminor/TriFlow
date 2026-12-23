@@ -9,6 +9,7 @@ public final class TriFlowStore: ObservableObject {
     private static let settingsKey = "com.triflow.athlete_settings_v1"
     private static let dayStatusesKey = "com.triflow.calendar_day_statuses_v1"
     private static let scheduledWorkoutsKey = "com.triflow.scheduled_workouts_v1"
+    private static let scheduledRacesKey = "com.triflow.scheduled_races_v1"
 
     @Published public var settings: AthleteSettings {
         didSet {
@@ -44,6 +45,11 @@ public final class TriFlowStore: ObservableObject {
     /// Future (and current) scheduled workouts created manually or imported from an external AI coach.
     @Published public var scheduledWorkouts: [ScheduledWorkout] = [] {
         didSet { saveScheduledWorkouts() }
+    }
+
+    /// Scheduled target races (e.g., April 25, 2027) shown on the calendar, countdowns, and External AI prompt.
+    @Published public var scheduledRaces: [ScheduledRace] = [] {
+        didSet { saveScheduledRaces() }
     }
 
     /// Used strictly by automated Simulator visual-capture runs to inspect detail sheets deterministically.
@@ -91,6 +97,10 @@ public final class TriFlowStore: ObservableObject {
         if let schedData = UserDefaults.standard.data(forKey: Self.scheduledWorkoutsKey),
            let decodedSched = try? JSONDecoder().decode([ScheduledWorkout].self, from: schedData) {
             self.scheduledWorkouts = decodedSched
+        }
+        if let raceData = UserDefaults.standard.data(forKey: Self.scheduledRacesKey),
+           let decodedRaces = try? JSONDecoder().decode([ScheduledRace].self, from: raceData) {
+            self.scheduledRaces = decodedRaces
         }
 
         wireWatchConnectivity()
@@ -145,7 +155,13 @@ public final class TriFlowStore: ObservableObject {
         }
     }
 
-    // MARK: - Training Calendar, Missed Day Reasons & External AI Scheduling
+    private func saveScheduledRaces() {
+        if let data = try? JSONEncoder().encode(scheduledRaces) {
+            UserDefaults.standard.set(data, forKey: Self.scheduledRacesKey)
+        }
+    }
+
+    // MARK: - Training Calendar, Missed Day Reasons, Races & External AI Scheduling
 
     public func setDayStatus(for dayKey: String, reasons: [MissedDayReason], note: String = "") {
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -167,6 +183,22 @@ public final class TriFlowStore: ObservableObject {
 
     public func deleteScheduledWorkout(id: UUID) {
         scheduledWorkouts.removeAll { $0.id == id }
+    }
+
+    public func addScheduledRace(_ race: ScheduledRace) {
+        scheduledRaces.append(race)
+        scheduledRaces.sort { $0.dayKey < $1.dayKey }
+    }
+
+    public func deleteScheduledRace(id: UUID) {
+        scheduledRaces.removeAll { $0.id == id }
+    }
+
+    public var upcomingRaces: [ScheduledRace] {
+        let todayKey = CalendarDayKey.key(for: Date())
+        return scheduledRaces
+            .filter { $0.dayKey >= todayKey }
+            .sorted { $0.dayKey < $1.dayKey }
     }
 
     public func toggleScheduledWorkoutCompleted(id: UUID) {

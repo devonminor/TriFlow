@@ -179,6 +179,85 @@ public struct CalendarDayStatus: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// Race event category for triathlon, running, cycling, or open-water race scheduling.
+public enum RaceCategory: String, Codable, CaseIterable, Identifiable, Sendable {
+    case sprintTri = "Sprint Triathlon"
+    case olympicTri = "Olympic Triathlon"
+    case halfIronman = "70.3 / Half Ironman"
+    case fullIronman = "140.6 / Full Ironman"
+    case runningRace = "Running Race (5K / 10K / Half / Marathon)"
+    case cyclingEvent = "Cycling Race / Gran Fondo"
+    case swimEvent = "Open Water Swim"
+    case other = "Other Race / Event"
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .sprintTri: return "Sprint Tri"
+        case .olympicTri: return "Olympic Tri"
+        case .halfIronman: return "70.3 Tri"
+        case .fullIronman: return "140.6 Tri"
+        case .runningRace: return "Run Race"
+        case .cyclingEvent: return "Bike Race"
+        case .swimEvent: return "Swim Race"
+        case .other: return "Race"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .sprintTri, .olympicTri, .halfIronman, .fullIronman: return "flag.checkered.2.crossed"
+        case .runningRace: return "figure.run"
+        case .cyclingEvent: return "bicycle"
+        case .swimEvent: return "figure.open.water.swim"
+        case .other: return "trophy.fill"
+        }
+    }
+}
+
+/// An upcoming (or completed) target race on the athlete's calendar, e.g. April 25, 2027.
+public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var dayKey: String
+    public var name: String
+    public var category: RaceCategory
+    public var priority: String // "A", "B", or "C"
+    public var location: String
+    public var goalTime: String
+    public var notes: String
+
+    public init(
+        id: UUID = UUID(),
+        dayKey: String,
+        name: String,
+        category: RaceCategory = .olympicTri,
+        priority: String = "A",
+        location: String = "",
+        goalTime: String = "",
+        notes: String = ""
+    ) {
+        self.id = id
+        self.dayKey = dayKey
+        self.name = name
+        self.category = category
+        self.priority = priority
+        self.location = location
+        self.goalTime = goalTime
+        self.notes = notes
+    }
+
+    public var date: Date {
+        CalendarDayKey.date(from: dayKey) ?? Date()
+    }
+
+    public func daysUntil(from referenceDate: Date = Date(), calendar: Calendar = .current) -> Int {
+        let startRef = calendar.startOfDay(for: referenceDate)
+        let startRace = calendar.startOfDay(for: date)
+        return calendar.dateComponents([.day], from: startRef, to: startRace).day ?? 0
+    }
+}
+
 /// A planned workout scheduled on any future (or current) date, either manually or imported from an external AI coach.
 public struct ScheduledWorkout: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
@@ -293,6 +372,7 @@ public enum AIScheduleImporter {
         startDate: Date = Date(),
         horizonDays: Int = 14,
         existingStatuses: [CalendarDayStatus] = [],
+        upcomingRaces: [ScheduledRace] = [],
         goalNote: String = ""
     ) -> String {
         let cal = Calendar.current
@@ -313,9 +393,32 @@ public enum AIScheduleImporter {
             }.joined(separator: "\n") + "\n"
         }
 
+        let futureRaces = upcomingRaces
+            .filter { $0.dayKey >= startKey }
+            .sorted { $0.dayKey < $1.dayKey }
+        var raceLines = ""
+        if !futureRaces.isEmpty {
+            raceLines = "\nUpcoming scheduled races:\n" + futureRaces.map { r in
+                let days = r.daysUntil(from: startDate, calendar: cal)
+                let loc = r.location.isEmpty ? "" : " • \(r.location)"
+                let goal = r.goalTime.isEmpty ? "" : " • Goal: \(r.goalTime)"
+                return "- \(r.dayKey) (\(days) days away): [Priority \(r.priority)] \(r.name) — \(r.category.rawValue)\(loc)\(goal)"
+            }.joined(separator: "\n") + "\n"
+        }
+
         let goalSection = goalNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ""
             : "\nTraining focus / goal: \(goalNote.trimmingCharacters(in: .whitespacesAndNewlines))\n"
+
+        let supportLine: String = {
+            let enabled = t.enabledSupportDisciplines
+            guard !enabled.isEmpty else { return "" }
+            let parts = enabled.map { d -> String in
+                let target = t.target(for: d)
+                return target > 0 ? "\(target)× \(d.displayName)" : d.displayName
+            }
+            return "\n        - Recovery & Support disciplines tracked: \(parts.joined(separator: ", "))"
+        }()
 
         return """
         Build a \(horizonDays)-day triathlon training schedule for me from \(startKey) to \(endKey) to import directly into my TriFlow app.
@@ -323,8 +426,8 @@ public enum AIScheduleImporter {
         Athlete Profile:
         - Cycling FTP: \(settings.ftpWatts) W (Wahoo KICKR CORE II smart trainer with ERG mode)
         - Max Heart Rate: \(settings.maxHeartRate) bpm
-        - Weekly targets: \(t.strengthSessionsPerWeek)× Strength/Lifting, \(t.swimSessionsPerWeek)× Swim, \(t.runSessionsPerWeek)× Run, \(t.bikeSessionsPerWeek)× Bike
-        \(blockedLines)\(goalSection)
+        - Weekly targets: \(t.strengthSessionsPerWeek)× Strength/Lifting, \(t.swimSessionsPerWeek)× Swim, \(t.runSessionsPerWeek)× Run, \(t.bikeSessionsPerWeek)× Bike\(supportLine)
+        \(raceLines)\(blockedLines)\(goalSection)
         Return ONLY a JSON object inside a ```json``` block using this exact schema:
         ```json
         {
@@ -351,13 +454,13 @@ public enum AIScheduleImporter {
           "day_statuses": [
             {
               "date": "\(CalendarDayKey.key(for: cal.date(byAdding: .day, value: 6, to: startDate) ?? startDate, calendar: cal))",
-              "reason": "rest_day",
+              "reasons": ["rest_day"],
               "note": "Full recovery & mobility"
             }
           ]
         }
         ```
-        Allowed discipline values: "cycling", "running", "swimming", "lifting".
+        Allowed discipline values: "cycling", "running", "swimming", "lifting", "physical_therapy", "mobility", "pilates", "yoga", "core_stability", "walking_hiking".
         Allowed day_statuses reason values: "rest_day", "vacation", "sick", "burnt_out", "injury_recovery", "travel_work".
         """
     }
@@ -522,9 +625,15 @@ public enum AIScheduleImporter {
 
     private static func parseDiscipline(_ raw: String) -> TrainingDiscipline {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if s.contains("phys") || s == "pt" || s.contains("rehab") || s.contains("therapy") { return .physicalTherapy }
+        if s.contains("mobil") || s.contains("stretch") || s.contains("flexib") { return .mobility }
+        if s.contains("pilat") { return .pilates }
+        if s.contains("yoga") { return .yoga }
+        if s.contains("core") || s.contains("stabil") { return .coreStability }
+        if s.contains("walk") || s.contains("hik") { return .walkingHiking }
         if s.contains("swim") || s.contains("pool") { return .swimming }
         if s.contains("run") || s.contains("jog") || s.contains("track") { return .running }
-        if s.contains("lift") || s.contains("strength") || s.contains("gym") || s.contains("weight") || s.contains("core") { return .lifting }
+        if s.contains("lift") || s.contains("strength") || s.contains("gym") || s.contains("weight") { return .lifting }
         return .cycling
     }
 

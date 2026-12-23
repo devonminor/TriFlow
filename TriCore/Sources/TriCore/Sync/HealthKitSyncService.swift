@@ -290,8 +290,20 @@ public final class HealthKitSyncService: ObservableObject {
                 discipline = .running
             case .swimming:
                 discipline = .swimming
-            case .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining:
+            case .traditionalStrengthTraining, .functionalStrengthTraining:
                 discipline = .lifting
+            case .coreTraining:
+                discipline = .coreStability
+            case .preparationAndRecovery, .mindAndBody:
+                discipline = .physicalTherapy
+            case .flexibility:
+                discipline = .mobility
+            case .pilates:
+                discipline = .pilates
+            case .yoga:
+                discipline = .yoga
+            case .walking, .hiking:
+                discipline = .walkingHiking
             default:
                 discipline = nil
             }
@@ -498,6 +510,24 @@ public final class HealthKitSyncService: ObservableObject {
         case .running:
             config.activityType = .running
             config.locationType = .outdoor
+        case .physicalTherapy:
+            config.activityType = .preparationAndRecovery
+            config.locationType = .indoor
+        case .mobility:
+            config.activityType = .flexibility
+            config.locationType = .indoor
+        case .pilates:
+            config.activityType = .pilates
+            config.locationType = .indoor
+        case .yoga:
+            config.activityType = .yoga
+            config.locationType = .indoor
+        case .coreStability:
+            config.activityType = .coreTraining
+            config.locationType = .indoor
+        case .walkingHiking:
+            config.activityType = .walking
+            config.locationType = .outdoor
         }
 
         let endDate = session.startDate.addingTimeInterval(max(60, session.durationSeconds))
@@ -509,9 +539,9 @@ public final class HealthKitSyncService: ObservableObject {
             let distType: HKQuantityType?
             switch session.discipline {
             case .cycling: distType = HKQuantityType(.distanceCycling)
-            case .running: distType = HKQuantityType(.distanceWalkingRunning)
+            case .running, .walkingHiking: distType = HKQuantityType(.distanceWalkingRunning)
             case .swimming: distType = HKQuantityType(.distanceSwimming)
-            case .lifting: distType = nil
+            case .lifting, .physicalTherapy, .mobility, .pilates, .yoga, .coreStability: distType = nil
             }
             if let distType {
                 samples.append(

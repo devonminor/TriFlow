@@ -1,13 +1,42 @@
 import Foundation
 
-/// All four triathlon + strength disciplines tracked in TriFlow.
+/// All triathlon, strength, and recovery/support disciplines tracked in TriFlow.
 public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sendable {
+    // Core 4 Triathlon & Strength
     case cycling
     case lifting
     case swimming
     case running
 
+    // Recovery & Support Disciplines (toggleable in Settings)
+    case physicalTherapy = "physical_therapy"
+    case mobility
+    case pilates
+    case yoga
+    case coreStability = "core_stability"
+    case walkingHiking = "walking_hiking"
+
     public var id: String { rawValue }
+
+    public var isCoreTriathlon: Bool {
+        switch self {
+        case .cycling, .lifting, .swimming, .running:
+            return true
+        case .physicalTherapy, .mobility, .pilates, .yoga, .coreStability, .walkingHiking:
+            return false
+        }
+    }
+
+    public static let coreTriathlon: [TrainingDiscipline] = [.cycling, .lifting, .swimming, .running]
+
+    public static let supportDisciplines: [TrainingDiscipline] = [
+        .physicalTherapy,
+        .mobility,
+        .pilates,
+        .yoga,
+        .coreStability,
+        .walkingHiking
+    ]
 
     public var displayName: String {
         switch self {
@@ -15,6 +44,27 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .lifting: return "Strength"
         case .swimming: return "Swimming"
         case .running: return "Running"
+        case .physicalTherapy: return "Physical Therapy"
+        case .mobility: return "Mobility"
+        case .pilates: return "Pilates"
+        case .yoga: return "Yoga"
+        case .coreStability: return "Core & Stability"
+        case .walkingHiking: return "Walk / Hike"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .cycling: return "Bike"
+        case .lifting: return "Strength"
+        case .swimming: return "Swim"
+        case .running: return "Run"
+        case .physicalTherapy: return "PT"
+        case .mobility: return "Mobility"
+        case .pilates: return "Pilates"
+        case .yoga: return "Yoga"
+        case .coreStability: return "Core"
+        case .walkingHiking: return "Walk/Hike"
         }
     }
 
@@ -24,6 +74,12 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .lifting: return "dumbbell.fill"
         case .swimming: return "figure.pool.swim"
         case .running: return "figure.run"
+        case .physicalTherapy: return "cross.case.fill"
+        case .mobility: return "figure.flexibility"
+        case .pilates: return "figure.pilates"
+        case .yoga: return "figure.yoga"
+        case .coreStability: return "figure.core.training"
+        case .walkingHiking: return "figure.walk"
         }
     }
 
@@ -33,16 +89,17 @@ public enum TrainingDiscipline: String, Codable, CaseIterable, Identifiable, Sen
         case .lifting: return "#FF6B35"
         case .swimming: return "#338CFF"
         case .running: return "#34C759"
+        case .physicalTherapy: return "#38BDF8"
+        case .mobility: return "#14B8A6"
+        case .pilates: return "#C084FC"
+        case .yoga: return "#A78BFA"
+        case .coreStability: return "#F59E0B"
+        case .walkingHiking: return "#84CC16"
         }
     }
 
     public func weeklyTarget(from targets: WeeklyTrainingTargets) -> Int {
-        switch self {
-        case .cycling: return targets.bikeSessionsPerWeek
-        case .lifting: return targets.strengthSessionsPerWeek
-        case .swimming: return targets.swimSessionsPerWeek
-        case .running: return targets.runSessionsPerWeek
-        }
+        targets.target(for: self)
     }
 }
 
@@ -201,6 +258,18 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
             met = 7.5 + effortFactor * 6.0   // 7.5 – 13.5 MET
         case .cycling:
             met = 5.5 + effortFactor * 6.5   // 5.5 – 12.0 MET
+        case .physicalTherapy:
+            met = 2.5 + effortFactor * 2.0   // 2.5 – 4.5 MET
+        case .mobility:
+            met = 2.3 + effortFactor * 1.5   // 2.3 – 3.8 MET
+        case .pilates:
+            met = 3.0 + effortFactor * 2.5   // 3.0 – 5.5 MET
+        case .yoga:
+            met = 2.5 + effortFactor * 2.0   // 2.5 – 4.5 MET
+        case .coreStability:
+            met = 3.5 + effortFactor * 2.5   // 3.5 – 6.0 MET
+        case .walkingHiking:
+            met = 3.3 + effortFactor * 3.2   // 3.3 – 6.5 MET
         }
         return max(1.0, (met - 1.0) * max(35.0, weightKg) * hours)
     }

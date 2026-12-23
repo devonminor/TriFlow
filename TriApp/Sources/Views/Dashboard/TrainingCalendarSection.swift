@@ -57,16 +57,34 @@ public struct TrainingCalendarCard: View {
         return slots
     }
 
+    @State private var showAddRaceSheet = false
+
+    private var racesByDay: [String: [ScheduledRace]] {
+        Dictionary(grouping: store.scheduledRaces) { $0.dayKey }
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("TRAINING CALENDAR")
                     .font(.caption.bold())
                     .tracking(1.2)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button {
+                    showAddRaceSheet = true
+                } label: {
+                    Label("Race", systemImage: "flag.checkered")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.yellow.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.yellow)
+                }
+                .buttonStyle(.plain)
+
                 Button(action: onOpenAISchedule) {
-                    Label("AI Schedule", systemImage: "sparkles")
+                    Label("AI Plan", systemImage: "sparkles")
                         .font(.caption.bold())
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -74,6 +92,56 @@ public struct TrainingCalendarCard: View {
                         .foregroundStyle(TriTheme.electricCyan)
                 }
                 .buttonStyle(.plain)
+            }
+
+            // Upcoming Scheduled Race Countdown Strip (if any races are scheduled)
+            if !store.upcomingRaces.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(store.upcomingRaces) { race in
+                            let days = race.daysUntil()
+                            Button {
+                                onSelectDayKey(race.dayKey)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: race.category.systemImage)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.black)
+                                        .frame(width: 32, height: 32)
+                                        .background(Color.yellow, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            Text("RACE \(race.priority)")
+                                                .font(.system(size: 9, weight: .black))
+                                                .foregroundStyle(.yellow)
+                                            Text("• \(race.date.formatted(.dateTime.month(.abbreviated).day().year()))")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(race.name)
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                    }
+                                    VStack(alignment: .trailing, spacing: 0) {
+                                        Text("\(max(0, days))")
+                                            .font(.system(size: 16, weight: .heavy, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.yellow)
+                                        Text(days == 1 ? "DAY" : "DAYS")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(Color.yellow.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.yellow.opacity(0.40), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
 
             TriGlassCard {
@@ -139,25 +207,40 @@ public struct TrainingCalendarCard: View {
                     }
 
                     // Compact Legend
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         legendItem(dot: TriTheme.runEmerald, filled: true, label: "Done")
-                        legendItem(dot: TriTheme.electricCyan, filled: false, label: "Planned")
-                        HStack(spacing: 4) {
+                        legendItem(dot: TriTheme.electricCyan, filled: false, label: "Plan")
+                        HStack(spacing: 3) {
+                            Image(systemName: "flag.checkered")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.yellow)
+                            Text("Race")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 3) {
                             Image(systemName: "airplane")
                                 .font(.system(size: 9))
                                 .foregroundStyle(Color.cyan)
-                            Text("Off / Missed")
+                            Text("Off")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("Tap any day")
+                        Text("Tap day")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
                     .padding(.top, 2)
                 }
             }
+        }
+        .sheet(isPresented: $showAddRaceSheet) {
+            ScheduleRaceSheet()
+                .environmentObject(store)
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 500)
+                #endif
         }
     }
 
@@ -168,8 +251,12 @@ public struct TrainingCalendarCard: View {
         let status = store.calendarDayStatuses[key]
         let completed = sessionsByDay[key] ?? []
         let planned = scheduledByDay[key] ?? []
+        let races = racesByDay[key] ?? []
 
         let cellBg: Color = {
+            if !races.isEmpty {
+                return Color.yellow.opacity(0.22)
+            }
             if let status {
                 let hex = status.primaryReason?.badgeHexColor ?? "#94A3B8"
                 return colorFromHex(hex).opacity(0.18)
@@ -181,6 +268,7 @@ public struct TrainingCalendarCard: View {
         }()
 
         let borderColor: Color = {
+            if !races.isEmpty { return .yellow }
             if isToday { return TriTheme.electricCyan }
             if let status {
                 let hex = status.primaryReason?.badgeHexColor ?? "#94A3B8"
@@ -195,11 +283,16 @@ public struct TrainingCalendarCard: View {
         } label: {
             VStack(spacing: 3) {
                 Text("\(dayNum)")
-                    .font(.system(size: 12, weight: isToday ? .heavy : .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: (isToday || !races.isEmpty) ? .heavy : .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(isToday ? TriTheme.electricCyan : .white)
+                    .foregroundStyle(!races.isEmpty ? .yellow : (isToday ? TriTheme.electricCyan : .white))
 
-                if let status {
+                if !races.isEmpty {
+                    Image(systemName: "flag.checkered")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.yellow)
+                        .frame(height: 10)
+                } else if let status {
                     if status.reasons.isEmpty {
                         Image(systemName: "text.bubble.fill")
                             .font(.system(size: 8, weight: .bold))
@@ -248,7 +341,7 @@ public struct TrainingCalendarCard: View {
             .background(cellBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(borderColor, lineWidth: isToday ? 1.4 : 0.9)
+                    .stroke(borderColor, lineWidth: (isToday || !races.isEmpty) ? 1.4 : 0.9)
             )
         }
         .buttonStyle(.plain)
@@ -292,6 +385,7 @@ public struct CalendarDayDetailSheet: View {
     @State private var selectedReasons: [MissedDayReason] = []
     @State private var statusNote: String = ""
     @State private var showAddWorkoutSheet = false
+    @State private var showAddRaceSheet = false
 
     private var date: Date {
         CalendarDayKey.date(from: dayKey) ?? Date()
@@ -310,6 +404,10 @@ public struct CalendarDayDetailSheet: View {
         store.scheduledWorkouts.filter { $0.dayKey == dayKey }
     }
 
+    private var dayRaces: [ScheduledRace] {
+        store.scheduledRaces.filter { $0.dayKey == dayKey }
+    }
+
     private var hasAnyDayStatus: Bool {
         !selectedReasons.isEmpty || !statusNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -319,28 +417,88 @@ public struct CalendarDayDetailSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     // Date Hero
-                    TriGlassCard(accent: TriTheme.electricCyan) {
+                    TriGlassCard(accent: dayRaces.isEmpty ? TriTheme.electricCyan : .yellow) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(dayTemporalBadge)
                                     .font(.caption2.bold())
                                     .tracking(1.1)
-                                    .foregroundStyle(TriTheme.electricCyan)
+                                    .foregroundStyle(dayRaces.isEmpty ? TriTheme.electricCyan : .yellow)
                                 Text(date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().year()))
                                     .font(.title3.bold())
                             }
                             Spacer()
-                            Button {
-                                showAddWorkoutSheet = true
-                            } label: {
-                                Label("Schedule", systemImage: "plus")
-                                    .font(.caption.bold())
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(TriTheme.electricCyan, in: Capsule())
-                                    .foregroundStyle(.black)
+                            VStack(alignment: .trailing, spacing: 6) {
+                                Button {
+                                    showAddWorkoutSheet = true
+                                } label: {
+                                    Label("Workout", systemImage: "plus")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(TriTheme.electricCyan, in: Capsule())
+                                        .foregroundStyle(.black)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    showAddRaceSheet = true
+                                } label: {
+                                    Label("Race", systemImage: "flag.checkered")
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.yellow.opacity(0.22), in: Capsule())
+                                        .foregroundStyle(.yellow)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Scheduled Races on this date
+                    if !dayRaces.isEmpty {
+                        ForEach(dayRaces) { race in
+                            let days = race.daysUntil()
+                            TriGlassCard(accent: .yellow) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Label("PRIORITY \(race.priority) RACE • \(race.category.shortLabel.uppercased())", systemImage: race.category.systemImage)
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(.yellow)
+                                        Spacer()
+                                        Text(days >= 0 ? "\(days)d away" : "Completed")
+                                            .font(.caption2.bold().monospacedDigit())
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.yellow.opacity(0.18), in: Capsule())
+                                            .foregroundStyle(.yellow)
+                                    }
+                                    Text(race.name)
+                                        .font(.headline.bold())
+                                    if !race.location.isEmpty || !race.goalTime.isEmpty {
+                                        Text([race.location.isEmpty ? nil : race.location, race.goalTime.isEmpty ? nil : "Goal: \(race.goalTime)"].compactMap { $0 }.joined(separator: " • "))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if !race.notes.isEmpty {
+                                        Text(race.notes)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    HStack {
+                                        Spacer()
+                                        Button(role: .destructive) {
+                                            store.deleteScheduledRace(id: race.id)
+                                        } label: {
+                                            Label("Remove Race", systemImage: "trash")
+                                                .font(.caption)
+                                                .foregroundStyle(.red.opacity(0.85))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -541,6 +699,13 @@ public struct CalendarDayDetailSheet: View {
                     .frame(minWidth: 440, minHeight: 500)
                     #endif
             }
+            .sheet(isPresented: $showAddRaceSheet) {
+                ScheduleRaceSheet(initialDate: date)
+                    .environmentObject(store)
+                    #if os(macOS)
+                    .frame(minWidth: 440, minHeight: 520)
+                    #endif
+            }
         }
     }
 
@@ -709,8 +874,82 @@ public struct ScheduleWorkoutSheet: View {
     }
 }
 
+/// Form for scheduling an upcoming target race (e.g., April 25, 2027) on the calendar with countdown & AI prompt integration.
+public struct ScheduleRaceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: TriFlowStore
+
+    @State private var raceDate: Date
+    @State private var name: String = ""
+    @State private var category: RaceCategory = .olympicTri
+    @State private var priority: String = "A"
+    @State private var location: String = ""
+    @State private var goalTime: String = ""
+    @State private var notes: String = ""
+
+    public init(initialDate: Date? = nil) {
+        let fallback = Calendar.current.date(byAdding: .month, value: 3, to: Date()) ?? Date()
+        self._raceDate = State(initialValue: initialDate ?? fallback)
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section("Race Event") {
+                    TextField("Race Name (e.g., Spring Olympic Triathlon)", text: $name)
+                    DatePicker("Race Date", selection: $raceDate, displayedComponents: .date)
+                    Picker("Distance / Category", selection: $category) {
+                        ForEach(RaceCategory.allCases) { cat in
+                            Text(cat.rawValue).tag(cat)
+                        }
+                    }
+                    Picker("Priority", selection: $priority) {
+                        Text("A Race (Peak Target)").tag("A")
+                        Text("B Race (Tune-Up)").tag("B")
+                        Text("C Race (Training)").tag("C")
+                    }
+                }
+
+                Section("Goals & Details (Optional)") {
+                    TextField("Location (e.g., New York, NY)", text: $location)
+                    TextField("Goal Time (e.g., Sub 2:30:00)", text: $goalTime)
+                    TextField("Course notes, taper reminders, nutrition plan", text: $notes, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+            }
+            .navigationTitle("Schedule Race")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save Race") {
+                        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let race = ScheduledRace(
+                            dayKey: CalendarDayKey.key(for: raceDate),
+                            name: trimmedName.isEmpty ? category.rawValue : trimmedName,
+                            category: category,
+                            priority: priority,
+                            location: location.trimmingCharacters(in: .whitespacesAndNewlines),
+                            goalTime: goalTime.trimmingCharacters(in: .whitespacesAndNewlines),
+                            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                        )
+                        store.addScheduledRace(race)
+                        store.showToast("Scheduled \(race.name) (\(race.daysUntil()) days away)")
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+        }
+    }
+}
+
 /// Bridge allowing the athlete to plan workouts with ANY external AI of choice (Claude, ChatGPT, Gemini, etc.):
-/// 1. Copy a pre-filled prompt with FTP, weekly split, and upcoming Vacation/Sick/Rest days.
+/// 1. Copy a pre-filled prompt with FTP, weekly split, upcoming races, and Vacation/Sick/Rest days.
 /// 2. Paste the AI's JSON response (or import a .json file) to preview & add directly to the calendar.
 public struct ExternalAIScheduleSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -730,6 +969,7 @@ public struct ExternalAIScheduleSheet: View {
             startDate: Date(),
             horizonDays: horizonDays,
             existingStatuses: Array(store.calendarDayStatuses.values),
+            upcomingRaces: store.scheduledRaces,
             goalNote: goalNote
         )
     }
