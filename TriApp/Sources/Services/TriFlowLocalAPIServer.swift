@@ -626,9 +626,13 @@ public final class TriFlowLocalAPIServer: ObservableObject {
         let rawCat = ((dict["category"] as? String) ?? "").lowercased()
         let category: RaceCategory = {
             if rawCat.contains("sprint") { return .sprintTri }
-            if rawCat.contains("70.3") || rawCat.contains("half") { return .halfIronman }
+            if rawCat.contains("70.3") || (rawCat.contains("half") && rawCat.contains("iron")) { return .halfIronman }
             if rawCat.contains("140.6") || rawCat.contains("full") || rawCat.contains("iron") { return .fullIronman }
-            if rawCat.contains("run") || rawCat.contains("marathon") || rawCat.contains("5k") || rawCat.contains("10k") { return .runningRace }
+            if rawCat.contains("half") || rawCat.contains("13.1") { return .halfMarathon }
+            if rawCat.contains("marathon") || rawCat.contains("26.2") { return .marathon }
+            if rawCat.contains("10k") { return .run10K }
+            if rawCat.contains("5k") { return .run5K }
+            if rawCat.contains("run") { return .run10K }
             if rawCat.contains("bike") || rawCat.contains("cycl") || rawCat.contains("fondo") { return .cyclingEvent }
             if rawCat.contains("swim") { return .swimEvent }
             if rawCat.contains("olympic") { return .olympicTri }
@@ -783,7 +787,7 @@ public final class TriFlowLocalAPIServer: ObservableObject {
                 "properties": [
                     "date": ["type": "string", "description": "YYYY-MM-DD race date"],
                     "name": ["type": "string"],
-                    "category": ["type": "string", "description": "Sprint Triathlon, Olympic Triathlon, 70.3, 140.6, Running Race, Cycling Race, Open Water Swim"],
+                    "category": ["type": "string", "description": "Sprint Triathlon, Olympic Triathlon, 70.3, 140.6, 5K, 10K, Half Marathon, Marathon, Cycling Race, Open Water Swim"],
                     "priority": ["type": "string", "description": "A, B, or C"],
                     "location": ["type": "string"],
                     "goal_time": ["type": "string"],

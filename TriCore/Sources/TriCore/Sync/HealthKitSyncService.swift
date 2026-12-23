@@ -304,7 +304,7 @@ public final class HealthKitSyncService: ObservableObject {
 
     /// Reads recent Strength, Swimming, Running, and Cycling workouts from Apple Health
     /// so the Triathlon Hub reflects all disciplines automatically.
-    public func fetchRecentMultiSportWorkouts(days: Int = 14) async throws -> [MultiSportSession] {
+    public func fetchRecentMultiSportWorkouts(days: Int = 14, limit: Int? = 60) async throws -> [MultiSportSession] {
         #if canImport(HealthKit) && !os(macOS)
         guard HKHealthStore.isHealthDataAvailable() else {
             throw SyncError.unavailableOnPlatform
@@ -318,7 +318,7 @@ public final class HealthKitSyncService: ObservableObject {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.workout(predicate)],
             sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)],
-            limit: 60
+            limit: limit
         )
 
         let workouts = try await descriptor.result(for: healthStore)

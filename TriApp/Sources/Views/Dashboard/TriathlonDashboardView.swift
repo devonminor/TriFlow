@@ -115,7 +115,6 @@ public struct TriathlonDashboardView: View {
                     showPrimaryRaceInStrip: false
                 )
                 calendarAgendaBanner
-                quickActionRow
                 recentActivitySection
                 collapsibleWeeklyBreakdown
             }
@@ -363,39 +362,6 @@ public struct TriathlonDashboardView: View {
                     }
                 }
             }
-        }
-    }
-
-    // MARK: - Primary 2-Button Action Row (Start Ride & Import/Sync Plan)
-
-    private var quickActionRow: some View {
-        HStack(spacing: 12) {
-            Button {
-                store.selectedTab = .ride
-            } label: {
-                Label("Start Ride", systemImage: "bicycle")
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(TriTheme.electricCyan, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .foregroundStyle(.black)
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                showAIScheduleSheet = true
-            } label: {
-                Label("Import / Sync Plan", systemImage: "sparkles")
-                    .font(.subheadline.bold())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(TriTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TriTheme.electricCyan.opacity(0.45), lineWidth: 1))
-                    .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
         }
     }
 
@@ -660,8 +626,8 @@ public struct TriathlonDashboardView: View {
                     .tracking(1.2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                NavigationLink("All Rides") {
-                    RideHistoryView()
+                NavigationLink("All Activity") {
+                    AllActivityView(initialSessions: allSessions)
                 }
                 .font(.caption.bold())
                 .foregroundStyle(TriTheme.electricCyan)
@@ -700,7 +666,7 @@ public struct TriathlonDashboardView: View {
                             .foregroundStyle(TriTheme.electricCyan)
                         Text("No sessions logged yet")
                             .font(.subheadline.bold())
-                        Text("Tap Log Activity or Start Ride above, or sync workouts automatically from Apple Watch.")
+                        Text("Start a ride on your Wahoo KICKR CORE II or sync workouts automatically from Apple Watch.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -811,7 +777,7 @@ public struct TriathlonDashboardView: View {
         guard store.healthKitService.isAvailableOnThisDevice else { return }
         isRefreshingHealth = true
         defer { isRefreshingHealth = false }
-        if let workouts = try? await store.healthKitService.fetchRecentMultiSportWorkouts(days: 14) {
+        if let workouts = try? await store.healthKitService.fetchRecentMultiSportWorkouts(days: 45, limit: 100) {
             store.healthWorkouts = workouts
         }
         await store.syncWeightHistoryFromAppleHealth(silent: true)
@@ -1364,3 +1330,349 @@ private struct MultiSportActivityDetailSheet: View {
     }
 }
 
+// MARK: - All Activity Scrollable Multi-Sport History View
+
+public struct AllActivityView: View {
+    @EnvironmentObject private var store: TriFlowStore
+    @Query(sort: \SavedRideEntity.startDate, order: .reverse) private var savedRides: [SavedRideEntity]
+
+    let initialSessions: [MultiSportSession]
+
+    @State private var loadedHealthWorkouts: [MultiSportSession] = []
+    @State private var selectedRange: ActivityTimeRange = .ninetyDays
+    @State private var selectedDiscipline: TrainingDiscipline? = nil
+    @State private var searchText: String = ""
+    @State private var isLoading: Bool = false
+    @State private var selectedActivity: MultiSportSession? = nil
+
+    private enum ActivityTimeRange: String, CaseIterable, Identifiable {
+        case thirtyDays = "30D"
+        case ninetyDays = "90D"
+        case oneYear = "1Y"
+        case allTime = "All"
+
+        var id: String { rawValue }
+
+        var days: Int {
+            switch self {
+            case .thirtyDays: return 30
+            case .ninetyDays: return 90
+            case .oneYear: return 365
+            case .allTime: return 3650
+            }
+        }
+
+        var limit: Int? {
+            switch self {
+            case .thirtyDays: return 150
+            case .ninetyDays: return 400
+            case .oneYear: return 1000
+            case .allTime: return nil
+            }
+        }
+    }
+
+    public init(initialSessions: [MultiSportSession] = []) {
+        self.initialSessions = initialSessions
+    }
+
+    private var units: UnitSystem { store.settings.unitSystem }
+
+    private var combinedSessions: [MultiSportSession] {
+        var combined: [MultiSportSession] = loadedHealthWorkouts.isEmpty ? initialSessions : loadedHealthWorkouts
+        combined += store.manualSessions
+        let existingIDs = Set(combined.map(\.id))
+
+        for ride in savedRides {
+            if let hkIDStr = ride.healthKitWorkoutUUIDString,
+               let hkID = UUID(uuidString: hkIDStr),
+               existingIDs.contains(hkID) {
+                continue
+            }
+            if existingIDs.contains(ride.id) { continue }
+            let estimatedKcal = (Double(ride.averagePowerWatts) * ride.durationSeconds) / 1000.0
+            combined.append(
+                MultiSportSession(
+                    id: ride.id,
+                    discipline: .cycling,
+                    title: ride.title,
+                    startDate: ride.startDate,
+                    durationSeconds: ride.durationSeconds,
+                    distanceMeters: ride.distanceMeters,
+                    activeCalories: estimatedKcal > 1 ? estimatedKcal : nil,
+                    averagePowerWatts: ride.averagePowerWatts,
+                    effortScore: ride.effortScore,
+                    source: "TriFlow"
+                )
+            )
+        }
+        return MultiSportSession.deduplicated(combined)
+    }
+
+    private var availableDisciplines: [TrainingDiscipline] {
+        let present = Set(combinedSessions.map(\.discipline))
+        return TrainingDiscipline.allCases.filter { present.contains($0) }
+    }
+
+    private var filteredSessions: [MultiSportSession] {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -selectedRange.days, to: Date()) ?? .distantPast
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return combinedSessions.filter { s in
+            if selectedRange != .allTime && s.startDate < cutoff { return false }
+            if let disc = selectedDiscipline, s.discipline != disc { return false }
+            if !q.isEmpty {
+                let hay = "\(s.title) \(s.discipline.displayName) \(s.source)".lowercased()
+                if !hay.contains(q) { return false }
+            }
+            return true
+        }
+    }
+
+    private struct MonthGroup: Identifiable {
+        let id: String
+        let title: String
+        let sessions: [MultiSportSession]
+        let totalMinutes: Int
+    }
+
+    private var groupedByMonth: [MonthGroup] {
+        let cal = Calendar.current
+        var order: [String] = []
+        var buckets: [String: (title: String, items: [MultiSportSession])] = [:]
+
+        for s in filteredSessions {
+            let comps = cal.dateComponents([.year, .month], from: s.startDate)
+            let key = String(format: "%04d-%02d", comps.year ?? 2026, comps.month ?? 1)
+            if buckets[key] == nil {
+                order.append(key)
+                let label = s.startDate.formatted(.dateTime.month(.wide).year())
+                buckets[key] = (label, [])
+            }
+            buckets[key]?.items.append(s)
+        }
+
+        return order.compactMap { key in
+            guard let entry = buckets[key] else { return nil }
+            let mins = Int((entry.items.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
+            return MonthGroup(id: key, title: entry.title, sessions: entry.items, totalMinutes: mins)
+        }
+    }
+
+    public var body: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                // Timeframe selector
+                Picker("Range", selection: $selectedRange) {
+                    ForEach(ActivityTimeRange.allCases) { r in
+                        Text(r.rawValue).tag(r)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: selectedRange) { _, _ in
+                    Task { await loadHistory() }
+                }
+
+                // Discipline filter pills
+                if availableDisciplines.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            filterChip(title: "All (\(filteredSessions.count))", icon: nil, color: TriTheme.electricCyan, isSelected: selectedDiscipline == nil) {
+                                withAnimation(.spring(response: 0.25)) { selectedDiscipline = nil }
+                            }
+                            ForEach(availableDisciplines) { disc in
+                                filterChip(
+                                    title: disc.displayName,
+                                    icon: disc.systemImage,
+                                    color: TriTheme.color(for: disc),
+                                    isSelected: selectedDiscipline == disc
+                                ) {
+                                    withAnimation(.spring(response: 0.25)) {
+                                        selectedDiscipline = (selectedDiscipline == disc) ? nil : disc
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                }
+
+                if isLoading && filteredSessions.isEmpty {
+                    HStack {
+                        Spacer()
+                        ProgressView("Loading activities from Apple Health...")
+                        Spacer()
+                    }
+                    .padding(.vertical, 36)
+                } else if groupedByMonth.isEmpty {
+                    TriGlassCard {
+                        VStack(spacing: 8) {
+                            Image(systemName: "figure.mixed.cardio")
+                                .font(.title2)
+                                .foregroundStyle(TriTheme.electricCyan)
+                            Text("No Matching Activities")
+                                .font(.subheadline.bold())
+                            Text("Try widening the timeframe above or clearing the search/discipline filter.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                    }
+                } else {
+                    ForEach(groupedByMonth) { group in
+                        let hrs = group.totalMinutes / 60
+                        let rem = group.totalMinutes % 60
+                        let durLabel = hrs > 0 ? "\(hrs)h \(rem)m" : "\(rem)m"
+
+                        HStack {
+                            Text(group.title.uppercased())
+                                .font(.caption.bold())
+                                .tracking(1.1)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(group.sessions.count) session\(group.sessions.count == 1 ? "" : "s") • \(durLabel)")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.top, 6)
+
+                        ForEach(group.sessions) { session in
+                            activityCard(session)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(TriTheme.heroBackground)
+        .preferredColorScheme(.dark)
+        .navigationTitle("All Activity")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .searchable(text: $searchText, prompt: "Search workouts, sports, or source")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await loadHistory() }
+                } label: {
+                    if isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                }
+                .disabled(isLoading)
+            }
+        }
+        .sheet(item: $selectedActivity) { session in
+            if let matchingRide = savedRides.first(where: { $0.id == session.id }),
+               let record = matchingRide.decodeRecord() {
+                RideSummarySheet(ride: record)
+                    .environmentObject(store)
+            } else {
+                MultiSportActivityDetailSheet(session: session)
+                    .environmentObject(store)
+            }
+        }
+        .task {
+            await loadHistory()
+        }
+    }
+
+    private func loadHistory() async {
+        guard store.healthKitService.isAvailableOnThisDevice else { return }
+        isLoading = true
+        defer { isLoading = false }
+        if let workouts = try? await store.healthKitService.fetchRecentMultiSportWorkouts(
+            days: selectedRange.days,
+            limit: selectedRange.limit
+        ) {
+            loadedHealthWorkouts = workouts
+        }
+    }
+
+    private func filterChip(title: String, icon: String?, color: Color, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .bold))
+                }
+                Text(title)
+                    .font(.caption2.bold())
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(isSelected ? color : Color.white.opacity(0.08), in: Capsule())
+            .foregroundStyle(isSelected ? .black : .white.opacity(0.85))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func activityCard(_ session: MultiSportSession) -> some View {
+        let color = TriTheme.color(for: session.discipline)
+        return TriGlassCard {
+            HStack(spacing: 12) {
+                Image(systemName: session.discipline.systemImage)
+                    .font(.headline)
+                    .foregroundStyle(color)
+                    .frame(width: 38, height: 38)
+                    .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(session.title)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(session.startDate.formatted(.dateTime.month(.abbreviated).day().year()))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    HStack(spacing: 10) {
+                        Text("\(Int((session.durationSeconds / 60.0).rounded())) min")
+                        if let dist = session.distanceMeters, dist > 10 {
+                            if session.discipline == .swimming {
+                                Text(units == .imperial ? "\(Int((dist * 1.09361).rounded())) yd" : "\(Int(dist.rounded())) m")
+                            } else {
+                                Text(String(format: "%.1f %@", units.formatDistance(meters: dist), units.distanceSymbol))
+                            }
+                        }
+                        if let watts = session.averagePowerWatts {
+                            Text("\(watts)W")
+                        }
+                        if let hr = session.averageHeartRateBPM {
+                            Text("\(hr) bpm")
+                        }
+                        Spacer(minLength: 0)
+                        if let effort = session.effortScore {
+                            Text("Effort \(effort)/10")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(TriTheme.coralOrange.opacity(0.18), in: Capsule())
+                                .foregroundStyle(TriTheme.coralOrange)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedActivity = session
+        }
+    }
+}

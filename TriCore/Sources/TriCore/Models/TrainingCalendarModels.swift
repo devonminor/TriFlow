@@ -179,13 +179,16 @@ public struct CalendarDayStatus: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// Race event category for triathlon, running, cycling, or open-water race scheduling.
+/// Race event category for triathlon, running (5K / 10K / Half / Marathon), cycling, or open-water race scheduling.
 public enum RaceCategory: String, Codable, CaseIterable, Identifiable, Sendable {
     case sprintTri = "Sprint Triathlon"
     case olympicTri = "Olympic Triathlon"
     case halfIronman = "70.3 / Half Ironman"
     case fullIronman = "140.6 / Full Ironman"
-    case runningRace = "Running Race (5K / 10K / Half / Marathon)"
+    case run5K = "5K"
+    case run10K = "10K"
+    case halfMarathon = "Half Marathon"
+    case marathon = "Marathon"
     case cyclingEvent = "Cycling Race / Gran Fondo"
     case swimEvent = "Open Water Swim"
     case other = "Other Race / Event"
@@ -198,7 +201,10 @@ public enum RaceCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .olympicTri: return "Olympic Tri"
         case .halfIronman: return "70.3 Tri"
         case .fullIronman: return "140.6 Tri"
-        case .runningRace: return "Run Race"
+        case .run5K: return "5K"
+        case .run10K: return "10K"
+        case .halfMarathon: return "Half Marathon"
+        case .marathon: return "Marathon"
         case .cyclingEvent: return "Bike Race"
         case .swimEvent: return "Swim Race"
         case .other: return "Race"
@@ -208,11 +214,27 @@ public enum RaceCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     public var systemImage: String {
         switch self {
         case .sprintTri, .olympicTri, .halfIronman, .fullIronman: return "flag.checkered.2.crossed"
-        case .runningRace: return "figure.run"
+        case .run5K, .run10K, .halfMarathon, .marathon: return "figure.run"
         case .cyclingEvent: return "bicycle"
         case .swimEvent: return "figure.open.water.swim"
         case .other: return "trophy.fill"
         }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if let exact = RaceCategory(rawValue: raw) {
+            self = exact
+            return
+        }
+        let lower = raw.lowercased()
+        if lower.contains("half") && lower.contains("marathon") { self = .halfMarathon }
+        else if lower.contains("marathon") && !lower.contains("5k") { self = .marathon }
+        else if lower.contains("10k") { self = .run10K }
+        else if lower.contains("5k") { self = .run5K }
+        else if lower.contains("run") { self = .halfMarathon }
+        else { self = .other }
     }
 }
 
