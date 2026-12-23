@@ -1,9 +1,12 @@
 import SwiftUI
 import TriCore
+#if os(iOS)
+import MediaPlayer
+#endif
 
 /// Full-featured in-ride Spotify Controller & Album/Playlist Picker:
-/// - Play/Pause, Previous/Next track, Volume Up/Down + slider, and Spotify Connect device selector
-/// - Curated Runna official session mixes (Easy, Tempo, Intervals, Hills, Long, Race)
+/// - Play/Pause, Previous/Next track, Volume Up/Down + native iPhone volume slider fallback, and Spotify Connect device selector
+/// - All 16 official Runna Spotify playlists (strictly from official Runna user `p8u4bg39u8ew4b58wtkpj73f8`)
 /// - Curated start-to-finish Cycling albums tuned for indoor training
 /// - Your Saved Spotify Albums & Playlists + live Spotify Search
 public struct SpotifyControllerSheet: View {
@@ -42,13 +45,24 @@ public struct SpotifyControllerSheet: View {
                         connectSpotifyCard
                     } else if !spotify.devices.isEmpty {
                         deviceStrip
+                    } else {
+                        wakeSpotifyBanner
                     }
 
                     if let status = spotify.statusMessage, !status.isEmpty {
-                        Text(status)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.caption)
+                            Text(status)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.9))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.35), lineWidth: 1))
                     }
 
                     Picker("Music Source", selection: $selectedTab) {
@@ -87,6 +101,7 @@ public struct SpotifyControllerSheet: View {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             Task {
+                                await spotify.refreshDevices()
                                 await spotify.refreshPlaybackState()
                                 await spotify.refreshLibrary()
                             }
@@ -98,9 +113,13 @@ public struct SpotifyControllerSheet: View {
             }
             .onAppear {
                 clientIDDraft = spotify.clientID
+                if !spotify.clientID.isEmpty && !spotify.isConnected {
+                    showConnectForm = true
+                }
                 if spotify.isConnected {
                     spotify.startPolling()
                     Task {
+                        await spotify.refreshDevices()
                         await spotify.refreshPlaybackState()
                         if spotify.savedAlbums.isEmpty && spotify.userPlaylists.isEmpty {
                             await spotify.refreshLibrary()
@@ -232,6 +251,17 @@ public struct SpotifyControllerSheet: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 34, alignment: .trailing)
                 }
+
+                #if os(iOS)
+                HStack(spacing: 8) {
+                    Image(systemName: "iphone")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    NativeSystemVolumeSlider()
+                        .frame(height: 26)
+                }
+                .padding(.top, 2)
+                #endif
             }
         }
     }
@@ -259,7 +289,7 @@ public struct SpotifyControllerSheet: View {
                     .buttonStyle(.plain)
                 }
 
-                Text("Enter a free Client ID from developer.spotify.com (Redirect URI: `triflow://spotify-callback`) to control playback & albums directly inside TriFlow. Or tap any pick below to open it in the Spotify app.")
+                Text("Enter your Client ID from developer.spotify.com (check 'Web API', set Redirect URI `triflow://spotify-callback`, and add your Spotify email under User Management), then tap Sign In below.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -304,7 +334,7 @@ public struct SpotifyControllerSheet: View {
         }
     }
 
-    // MARK: - Spotify Connect Device Selector
+    // MARK: - Spotify Connect Device Selector & Wake Banner
 
     private var deviceStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -333,6 +363,35 @@ public struct SpotifyControllerSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+    }
+
+    private var wakeSpotifyBanner: some View {
+        TriGlassCard(accent: spotifyGreen.opacity(0.5)) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform.badge.exclamationmark")
+                    .font(.headline)
+                    .foregroundStyle(spotifyGreen)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("No Active Spotify Device Yet")
+                        .font(.caption.bold())
+                    Text("Open Spotify once on your iPhone/Mac (or play 1 sec) so Spotify Connect wakes up, then return here.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button("Open") {
+                    if let url = URL(string: "spotify:") {
+                        openURL(url)
+                    }
+                }
+                .font(.caption.bold())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(spotifyGreen, in: Capsule())
+                .foregroundStyle(.black)
+                .buttonStyle(.plain)
             }
         }
     }
@@ -714,3 +773,17 @@ public struct SpotifyRideMiniBar: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(spotifyGreen.opacity(0.32), lineWidth: 1))
     }
 }
+
+#if os(iOS)
+/// Native iOS hardware volume slider (`MPVolumeView`) so volume works directly on iPhone even though
+/// Spotify's Web API returns `403 VOLUME_CONTROL_DISALLOW` on iOS devices.
+private struct NativeSystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = UIColor(red: 0.11, green: 0.73, blue: 0.33, alpha: 1.0)
+        return view
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+#endif

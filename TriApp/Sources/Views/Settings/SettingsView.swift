@@ -180,43 +180,58 @@ public struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     #endif
-                HStack {
-                    Button(store.spotifyService.isConnected ? "Reconnect Spotify" : "Connect Spotify") {
-                        store.spotifyService.saveClientID(spotifyClientID)
-                        Task {
-                            do {
-                                try await store.spotifyService.authorize()
-                                spotifyMessage = "Connected as \(store.spotifyService.connectedDisplayName ?? "Spotify")"
-                            } catch {
-                                spotifyMessage = error.localizedDescription
-                            }
+                    .onChange(of: spotifyClientID) { _, newValue in
+                        store.spotifyService.saveClientID(newValue)
+                    }
+
+                Button {
+                    store.spotifyService.saveClientID(spotifyClientID)
+                    spotifyMessage = "Opening Spotify sign-in..."
+                    Task {
+                        do {
+                            try await store.spotifyService.authorize()
+                            spotifyMessage = "Connected as \(store.spotifyService.connectedDisplayName ?? "Spotify")"
+                        } catch {
+                            spotifyMessage = error.localizedDescription
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                } label: {
+                    Label(
+                        store.spotifyService.isConnected ? "Reconnect Spotify Account" : "Sign In & Connect Spotify",
+                        systemImage: "link.circle.fill"
+                    )
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                }
 
-                    Button("Open DJ") {
-                        store.showSpotifySheet = true
-                    }
-                    .buttonStyle(.bordered)
+                Button {
+                    store.showSpotifySheet = true
+                } label: {
+                    Label("Open Spotify DJ & Official Runna Playlists", systemImage: "music.note.list")
+                }
 
-                    if store.spotifyService.isConnected {
-                        Button("Disconnect", role: .destructive) {
-                            store.spotifyService.disconnect()
-                            spotifyMessage = "Disconnected from Spotify."
-                        }
+                if store.spotifyService.isConnected {
+                    Button("Disconnect Spotify", role: .destructive) {
+                        store.spotifyService.disconnect()
+                        spotifyMessage = "Disconnected from Spotify."
                     }
                 }
+
                 if let name = store.spotifyService.connectedDisplayName, store.spotifyService.isConnected {
                     Text("Connected Account: \(name)")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                } else if store.spotifyService.isConnected {
+                    Text("Connected to Spotify")
                         .font(.caption)
                         .foregroundStyle(.green)
                 }
                 if let spotifyMessage {
                     Text(spotifyMessage)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.orange)
                 }
-                Text("Create a free personal app at developer.spotify.com/dashboard with Redirect URI `triflow://spotify-callback` (PKCE — no Client Secret needed). Playback control requires Spotify Premium.")
+                Text("In developer.spotify.com/dashboard: 1) Check 'Web API', 2) Add Redirect URI `triflow://spotify-callback`, 3) Add your Spotify account email under User Management, then tap 'Sign In & Connect Spotify' above.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

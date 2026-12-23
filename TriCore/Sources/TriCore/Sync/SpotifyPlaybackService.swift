@@ -587,6 +587,9 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
     @Published public var statusMessage: String?
 
     private var pollingTask: Task<Void, Never>?
+    #if canImport(AuthenticationServices) && !os(watchOS)
+    private var activeAuthSession: ASWebAuthenticationSession?
+    #endif
 
     public override init() {
         super.init()
@@ -612,6 +615,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         playback = SpotifyPlaybackState()
         savedAlbums = []
         userPlaylists = []
+        officialRunnaPlaylists = []
         devices = []
         statusMessage = "Disconnected from Spotify."
     }
@@ -634,7 +638,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "scope", value: Self.scopes),
-            URLQueryItem(name: "show_dialog", value: "false")
+            URLQueryItem(name: "show_dialog", value: "true")
         ]
 
         guard let authURL = comps.url else {
@@ -645,7 +649,10 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
             let session = ASWebAuthenticationSession(
                 url: authURL,
                 callbackURLScheme: Self.callbackScheme
-            ) { url, error in
+            ) { [weak self] url, error in
+                Task { @MainActor in
+                    self?.activeAuthSession = nil
+                }
                 if let error {
                     continuation.resume(throwing: error)
                 } else if let url {
@@ -656,16 +663,27 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
             }
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
-            session.start()
+            self.activeAuthSession = session
+            if !session.start() {
+                self.activeAuthSession = nil
+                continuation.resume(throwing: SpotifyError.apiError("Could not launch Spotify sign-in browser sheet."))
+            }
         }
 
-        guard let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
-              let code = cbComps.queryItems?.first(where: { $0.name == "code" })?.value else {
+        guard let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false) else {
+            throw SpotifyError.authCancelled
+        }
+        if let oauthErr = cbComps.queryItems?.first(where: { $0.name == "error" })?.value {
+            throw SpotifyError.apiError("Spotify declined sign-in (\(oauthErr)). Verify Redirect URI `triflow://spotify-callback` and User Management email in developer.spotify.com/dashboard.")
+        }
+        guard let code = cbComps.queryItems?.first(where: { $0.name == "code" })?.value else {
             throw SpotifyError.authCancelled
         }
 
         try await exchangeAuthorizationCode(code, verifier: verifier, clientID: trimmedID)
+        statusMessage = "Connected to Spotify!"
         await fetchUserProfile()
+        await refreshDevices()
         await refreshPlaybackState()
         await refreshLibrary()
         #else
@@ -1090,20 +1108,45 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
         if http.statusCode == 404 {
             await refreshDevices()
             if let first = devices.first {
-                let (_, retryHTTP) = try await execute(withDeviceID: first.id)
+                let (retryData, retryHTTP) = try await execute(withDeviceID: first.id)
                 if (200...299).contains(retryHTTP.statusCode) {
                     playback.activeDeviceID = first.id
                     playback.activeDeviceName = first.name
                     return
                 }
+                if retryHTTP.statusCode != 404 {
+                    throw parseSpotifyAPIError(data: retryData, statusCode: retryHTTP.statusCode)
+                }
             }
             throw SpotifyError.noActiveDevice
         }
-        if http.statusCode == 403 {
-            throw SpotifyError.premiumRequired
+        throw parseSpotifyAPIError(data: data, statusCode: http.statusCode)
+    }
+
+    private func parseSpotifyAPIError(data: Data, statusCode: Int) -> SpotifyError {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let errObj = json["error"] as? [String: Any] {
+            let reason = (errObj["reason"] as? String) ?? ""
+            let msg = (errObj["message"] as? String) ?? "HTTP \(statusCode)"
+            if reason == "VOLUME_CONTROL_DISALLOW" {
+                return .apiError("iOS doesn't allow Spotify Web API to change iPhone volume remotely — use the iPhone Volume slider below or side volume buttons.")
+            }
+            if reason == "PREMIUM_REQUIRED" {
+                return .premiumRequired
+            }
+            if reason == "NO_ACTIVE_DEVICE" {
+                return .noActiveDevice
+            }
+            if statusCode == 403 {
+                return .apiError("\(msg) (403). Make sure your Spotify email is added under User Management in developer.spotify.com/dashboard and your account has Spotify Premium.")
+            }
+            return .apiError("\(msg) (HTTP \(statusCode))")
         }
-        let bodyMsg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-        throw SpotifyError.apiError(bodyMsg)
+        if statusCode == 403 {
+            return .apiError("Spotify returned 403 Forbidden. Check User Management email & 'Web API' checkbox in developer.spotify.com/dashboard.")
+        }
+        let raw = String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
+        return .apiError(raw)
     }
 
     private func fetchUserProfile() async {
