@@ -319,7 +319,7 @@ public final class TriFlowCloudSyncService: ObservableObject {
     }
 
     private func parseScheduledWorkouts(_ list: [[String: Any]]) -> [ScheduledWorkout] {
-        return list.compactMap { item in
+        return list.compactMap { item -> ScheduledWorkout? in
             let dayKey = ((item["dayKey"] as? String) ?? (item["date"] as? String) ?? "").prefix(10)
             guard !dayKey.isEmpty, CalendarDayKey.date(from: String(dayKey)) != nil else { return nil }
             let rawDisc = ((item["discipline"] as? String) ?? "cycling").lowercased()
@@ -365,7 +365,7 @@ public final class TriFlowCloudSyncService: ObservableObject {
     }
 
     private func parseScheduledRaces(_ list: [[String: Any]]) -> [ScheduledRace] {
-        return list.compactMap { item in
+        return list.compactMap { item -> ScheduledRace? in
             let dayKey = ((item["dayKey"] as? String) ?? (item["date"] as? String) ?? "").prefix(10)
             guard !dayKey.isEmpty, CalendarDayKey.date(from: String(dayKey)) != nil else { return nil }
             let id = UUID(uuidString: (item["id"] as? String) ?? "") ?? UUID()
