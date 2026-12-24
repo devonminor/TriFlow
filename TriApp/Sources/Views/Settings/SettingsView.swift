@@ -126,16 +126,24 @@ public struct SettingsView: View {
             }
 
             Section("Ride Audio & 3D World") {
+                Toggle("Speak Workout & Route Text Cues", isOn: $store.settings.spokenTextCuesEnabled)
                 Toggle("3-2-1-GO & Gear Shift Audio Cues", isOn: $store.settings.rideAudioCuesEnabled)
-                if store.settings.rideAudioCuesEnabled || store.settings.rideAmbientAudioEnabled {
+                if store.settings.spokenTextCuesEnabled || store.settings.rideAudioCuesEnabled || store.settings.rideAmbientAudioEnabled {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Audio Cue Volume: \(Int((store.settings.rideAudioVolume * 100).rounded()))%")
+                        Text("Audio & Voice Volume: \(Int((store.settings.rideAudioVolume * 100).rounded()))%")
                         Slider(value: $store.settings.rideAudioVolume, in: 0.1...1.0, step: 0.05)
+                    }
+                }
+                if store.settings.spokenTextCuesEnabled {
+                    Button {
+                        store.rideAudioService.speakPreview()
+                    } label: {
+                        Label("Test Voice Cue", systemImage: "waveform.and.mic")
                     }
                 }
                 Toggle("Ambient Wind Sound", isOn: $store.settings.rideAmbientAudioEnabled)
                 Toggle("AI Pacer Cyclists in Virtual World", isOn: $store.settings.showVirtualPacers)
-                Text("Audio cues mix cleanly over Spotify without pausing your music.")
+                Text("Spoken cues gently duck Spotify while talking and immediately restore your music afterward.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

@@ -31,6 +31,7 @@ public enum RideAudioEvent: Equatable, Sendable {
     case intervalStart(isHardEffort: Bool)
     case workoutComplete
     case gearShift(up: Bool, gear: Int)
+    case speakCue(text: String)
 }
 
 /// Periodic disk checkpoint enabling recovery if the app is terminated mid-ride.
@@ -145,6 +146,8 @@ public final class RideSessionEngine: ObservableObject {
     private var lastWrittenGradePercent: Double?
     private var smoothedTrainerGradePercent: Double = 0.0
     private var lastCountdownSecondEmitted: Int?
+    private var lastSpokenCoachCueKey: String?
+    private var lastSpokenRouteCueID: UUID?
     private var lastCheckpointTick: Int = 0
     private var hasCompletedStructuredWorkout: Bool = false
     private let checkpointFileURL: URL?
@@ -248,9 +251,19 @@ public final class RideSessionEngine: ObservableObject {
         lastWrittenERGWatts = nil
         lastWrittenGradePercent = nil
         lastCountdownSecondEmitted = nil
+        lastSpokenCoachCueKey = nil
+        lastSpokenRouteCueID = nil
         lastCheckpointTick = 0
         hasCompletedStructuredWorkout = false
         clearRecoveryCheckpoint()
+
+        if let initialRouteCue = activeRouteCue {
+            lastSpokenRouteCueID = initialRouteCue.id
+            let spoken = initialRouteCue.spokenText
+            if !spoken.isEmpty {
+                onAudioCueEvent?(.speakCue(text: spoken))
+            }
+        }
 
         let startPoint = activeRoute.point(atDistance: 0)
         smoothedTrainerGradePercent = VirtualShiftingEngine.scaledTrainerGrade(
@@ -298,6 +311,8 @@ public final class RideSessionEngine: ObservableObject {
         lastWrittenERGWatts = nil
         lastWrittenGradePercent = nil
         lastCountdownSecondEmitted = nil
+        lastSpokenCoachCueKey = nil
+        lastSpokenRouteCueID = nil
         lastCheckpointTick = Int(cp.elapsedSeconds)
         hasCompletedStructuredWorkout = false
 
@@ -316,6 +331,7 @@ public final class RideSessionEngine: ObservableObject {
             trainerDifficulty: settings.virtualShifting.trainerDifficulty
         )
         activeRouteCue = activeRoute.activeCue(atDistance: cp.distanceMeters)
+        lastSpokenRouteCueID = activeRouteCue?.id
         telemetry = LiveTelemetry(
             timestamp: Date(),
             targetPowerWatts: currentTargetWatts(),
@@ -367,6 +383,8 @@ public final class RideSessionEngine: ObservableObject {
         activeCoachCue = nil
         activeRouteCue = nil
         upcomingIntervalGate = nil
+        lastSpokenCoachCueKey = nil
+        lastSpokenRouteCueID = nil
         sensorManager.releaseTrainerControl()
         clearRecoveryCheckpoint()
 
@@ -394,6 +412,8 @@ public final class RideSessionEngine: ObservableObject {
         isRiding = false
         isPaused = false
         upcomingIntervalGate = nil
+        lastSpokenCoachCueKey = nil
+        lastSpokenRouteCueID = nil
         allRecordedSamples.removeAll()
         recentSamples.removeAll()
         sensorManager.releaseTrainerControl()
@@ -691,12 +711,20 @@ public final class RideSessionEngine: ObservableObject {
             return
         }
 
-        // 2) Advance structured workout step & emit countdown / transition audio cues
+        // 2) Advance structured workout step & emit countdown / spoken text / transition audio cues
         if let workout = activeWorkout, !hasCompletedStructuredWorkout, currentStepIndex < workout.steps.count {
             let step = workout.steps[currentStepIndex]
             stepElapsedSeconds += 1.0
-            if let cue = step.textCues.first(where: { abs($0.timeOffsetSeconds - stepElapsedSeconds) < 1.0 }) {
+            if let cue = step.textCues.first(where: {
+                abs($0.timeOffsetSeconds - stepElapsedSeconds) < 1.0 ||
+                ($0.timeOffsetSeconds <= 0.5 && stepElapsedSeconds <= 1.01)
+            }) {
                 activeCoachCue = cue.message
+                let cueKey = "\(currentStepIndex)-\(Int(cue.timeOffsetSeconds))-\(cue.message)"
+                if cueKey != lastSpokenCoachCueKey {
+                    lastSpokenCoachCueKey = cueKey
+                    onAudioCueEvent?(.speakCue(text: cue.message))
+                }
             }
             let remaining = max(0.0, step.durationSeconds - stepElapsedSeconds)
             let bucket = Int(ceil(remaining - 0.0001))
@@ -716,8 +744,10 @@ public final class RideSessionEngine: ObservableObject {
                     onAudioCueEvent?(.intervalStart(isHardEffort: isHard))
                 } else {
                     hasCompletedStructuredWorkout = true
-                    activeCoachCue = "Workout complete! Cool down or finish whenever ready."
+                    let doneMsg = "Workout complete! Cool down or finish whenever ready."
+                    activeCoachCue = doneMsg
                     onAudioCueEvent?(.workoutComplete)
+                    onAudioCueEvent?(.speakCue(text: doneMsg))
                 }
             }
         }
@@ -738,7 +768,15 @@ public final class RideSessionEngine: ObservableObject {
         let nextPoint = activeRoute.point(atDistance: newDistance)
         let elevDelta = nextPoint.elevationMeters - prevPoint.elevationMeters
         let newElevGain = telemetry.elevationGainMeters + max(0, elevDelta)
-        activeRouteCue = activeRoute.activeCue(atDistance: newDistance)
+        let updatedRouteCue = activeRoute.activeCue(atDistance: newDistance)
+        activeRouteCue = updatedRouteCue
+        if let updatedRouteCue, updatedRouteCue.id != lastSpokenRouteCueID {
+            lastSpokenRouteCueID = updatedRouteCue.id
+            let spoken = updatedRouteCue.spokenText
+            if !spoken.isEmpty {
+                onAudioCueEvent?(.speakCue(text: spoken))
+            }
+        }
 
         // Update distance-matched upcoming 3D interval gate
         upcomingIntervalGate = computeUpcomingIntervalGate(speedMPS: speedMPS)

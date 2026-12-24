@@ -2,9 +2,9 @@ import Foundation
 import AVFoundation
 import TriCore
 
-/// Lightweight procedural audio cue engine using `AVAudioEngine`.
-/// Configures `AVAudioSession` with `.mixWithOthers` so Spotify and other music apps
-/// keep playing uninterrupted while crisp 3-2-1-GO interval chimes and gear-shift clicks play cleanly on top.
+/// Lightweight procedural audio cue + text-to-speech coach engine using `AVAudioEngine` & `AVSpeechSynthesizer`.
+/// Configures `AVAudioSession` with `.mixWithOthers` (and temporary `.duckOthers` only while a spoken cue plays)
+/// so Spotify and other music apps keep playing uninterrupted while cues speak clearly on top.
 @MainActor
 public final class RideAudioCueService {
     private var engine: AVAudioEngine?
@@ -14,7 +14,17 @@ public final class RideAudioCueService {
     private var isEngineRunning = false
     private var isAmbientPlaying = false
 
+    private let speechSynthesizer = AVSpeechSynthesizer()
+    private let speechDelegate = SpeechDuckingDelegate()
+
     public var isCuesEnabled: Bool = true
+    public var isSpokenCuesEnabled: Bool = true {
+        didSet {
+            if !isSpokenCuesEnabled {
+                stopSpeaking()
+            }
+        }
+    }
     public var volume: Double = 0.70 {
         didSet {
             cuePlayer?.volume = Float(max(0.0, min(1.0, volume)))
@@ -27,16 +37,30 @@ public final class RideAudioCueService {
             }
         }
     }
+    public var preferredLanguageCode: String?
 
-    public init() {}
+    public init() {
+        speechDelegate.onSpeechFinished = { [weak self] in
+            Task { @MainActor in
+                self?.restoreAudioSessionAfterSpeech()
+            }
+        }
+        speechSynthesizer.delegate = speechDelegate
+    }
 
     public func handleEvent(_ event: RideAudioEvent) {
-        guard isCuesEnabled, volume > 0.01 else { return }
         switch event {
+        case .speakCue(let text):
+            guard isSpokenCuesEnabled, volume > 0.01 else { return }
+            speakText(text)
+
         case .countdownTick(let secondsLeft):
+            guard isCuesEnabled, volume > 0.01 else { return }
             let freq: Double = (secondsLeft == 1) ? 740.0 : 620.0
             playTones([(freq: freq, duration: 0.085, gain: 0.45)])
+
         case .intervalStart(let isHardEffort):
+            guard isCuesEnabled, volume > 0.01 else { return }
             if isHardEffort {
                 playTones([
                     (freq: 880.0, duration: 0.09, gain: 0.55),
@@ -48,17 +72,26 @@ public final class RideAudioCueService {
                     (freq: 523.25, duration: 0.14, gain: 0.45)
                 ])
             }
+
         case .workoutComplete:
+            guard isCuesEnabled, volume > 0.01 else { return }
             playTones([
                 (freq: 523.25, duration: 0.10, gain: 0.50),
                 (freq: 659.25, duration: 0.10, gain: 0.55),
                 (freq: 783.99, duration: 0.12, gain: 0.60),
                 (freq: 1046.50, duration: 0.22, gain: 0.65)
             ])
+
         case .gearShift(let up, _):
+            guard isCuesEnabled, volume > 0.01 else { return }
             let freq: Double = up ? 1480.0 : 1080.0
             playTones([(freq: freq, duration: 0.026, gain: 0.30)])
         }
+    }
+
+    /// Speaks a short sample phrase (used by the Settings "Test Voice Cue" button regardless of ride state).
+    public func speakPreview(_ text: String = "Settle into aero position. Smooth, steady cadence ahead.") {
+        speakText(text)
     }
 
     /// Updates optional subtle wind ambience gain smoothly based on virtual riding speed.
@@ -79,9 +112,84 @@ public final class RideAudioCueService {
         ambientPlayer.volume = speedFactor * Float(max(0.0, min(1.0, volume))) * 0.22
     }
 
+    public func stopSpeaking() {
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        restoreAudioSessionAfterSpeech()
+    }
+
     public func stopAll() {
         stopAmbient()
         cuePlayer?.stop()
+        stopSpeaking()
+    }
+
+    // MARK: - Spoken Text Cues (with Temporary Spotify Ducking)
+
+    private func speakText(_ rawText: String) {
+        let cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+
+        #if os(iOS)
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .voicePrompt, options: [.mixWithOthers, .duckOthers])
+            try session.setActive(true, options: [])
+        } catch {
+            // Continue gracefully even if session ducking is unavailable
+        }
+        #endif
+
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .word)
+        }
+
+        let utterance = AVSpeechUtterance(string: cleaned)
+        utterance.voice = bestVoice()
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.02)
+        utterance.pitchMultiplier = 1.0
+        utterance.volume = Float(max(0.25, min(1.0, volume)))
+        utterance.postUtteranceDelay = 0.15
+        speechSynthesizer.speak(utterance)
+    }
+
+    private func restoreAudioSessionAfterSpeech() {
+        #if os(iOS)
+        guard !speechSynthesizer.isSpeaking else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            // Restore mixWithOthers without duckOthers so Spotify returns cleanly to full volume
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true, options: [.notifyOthersOnDeactivation])
+        } catch {
+            // Non-fatal
+        }
+        #endif
+    }
+
+    private func bestVoice() -> AVSpeechSynthesisVoice? {
+        let targetLang: String
+        if let code = preferredLanguageCode, !code.isEmpty, code != "system" {
+            targetLang = code
+        } else {
+            targetLang = Locale.current.language.languageCode?.identifier ?? "en"
+        }
+
+        let matching = AVSpeechSynthesisVoice.speechVoices().filter { voice in
+            voice.language.lowercased().hasPrefix(targetLang.lowercased())
+        }
+        if let premium = matching.first(where: { $0.quality == .premium }) {
+            return premium
+        }
+        if let enhanced = matching.first(where: { $0.quality == .enhanced }) {
+            return enhanced
+        }
+        if let usDefault = matching.first(where: { $0.language == "en-US" }) {
+            return usDefault
+        }
+        return AVSpeechSynthesisVoice(language: targetLang == "en" ? "en-US" : targetLang)
+            ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
     // MARK: - Private Synthesis
@@ -175,7 +283,6 @@ public final class RideAudioCueService {
                 } else {
                     env = 1.0
                 }
-                // Warm fundamental + gentle 2nd harmonic
                 let wave = sin(2.0 * .pi * note.freq * t) * 0.82 + sin(4.0 * .pi * note.freq * t) * 0.18
                 ch[cursor + i] = Float(wave * env * note.gain)
             }
@@ -196,7 +303,6 @@ public final class RideAudioCueService {
         }
         buffer.frameLength = AVAudioFrameCount(count)
 
-        // Soft low-pass filtered pink-ish wind noise with seamless crossfade loop
         var lp: Float = 0.0
         var raw = [Float](repeating: 0, count: count)
         var seed: UInt64 = 0x5EED_CAFE_1234_5678
@@ -216,5 +322,18 @@ public final class RideAudioCueService {
             ch[i] = max(-0.5, min(0.5, s))
         }
         return buffer
+    }
+}
+
+/// Nonisolated delegate bridging `AVSpeechSynthesizerDelegate` back to `RideAudioCueService` cleanly under Swift 6.
+private final class SpeechDuckingDelegate: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    var onSpeechFinished: (@Sendable () -> Void)?
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        onSpeechFinished?()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        onSpeechFinished?()
     }
 }

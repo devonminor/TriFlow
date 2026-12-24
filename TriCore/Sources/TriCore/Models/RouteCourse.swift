@@ -60,6 +60,15 @@ public struct RouteCue: Codable, Identifiable, Equatable, Sendable {
         self.title = title
         self.message = message
     }
+
+    /// Clean natural phrase spoken aloud when the rider reaches this course cue.
+    public var spokenText: String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let m = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return m }
+        if m.isEmpty || m.caseInsensitiveCompare(t) == .orderedSame { return t }
+        return "\(t). \(m)"
+    }
 }
 
 /// A rideable route course — either a real-world imported GPX (Live World) or a built-in Virtual World course.

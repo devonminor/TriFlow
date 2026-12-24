@@ -396,20 +396,32 @@ public struct RideCockpitView: View {
                 }
                 .buttonStyle(.plain)
 
-                Button {
-                    store.settings.rideAudioCuesEnabled.toggle()
-                } label: {
-                    Image(systemName: store.settings.rideAudioCuesEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
-                        .foregroundStyle(store.settings.rideAudioCuesEnabled ? .cyan : .secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Toggle Ride Audio Cues")
+                rideAudioMenu
             }
         }
+    }
+
+    private var rideAudioMenu: some View {
+        let anyAudioOn = store.settings.spokenTextCuesEnabled || store.settings.rideAudioCuesEnabled || store.settings.rideAmbientAudioEnabled
+        return Menu {
+            Toggle("Speak Text Cues", isOn: $store.settings.spokenTextCuesEnabled)
+            Toggle("3-2-1-GO & Shift Chimes", isOn: $store.settings.rideAudioCuesEnabled)
+            Toggle("Ambient Wind", isOn: $store.settings.rideAmbientAudioEnabled)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: anyAudioOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.caption2.weight(.bold))
+                if store.settings.spokenTextCuesEnabled {
+                    Text("Voice")
+                        .font(.caption2.weight(.bold))
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+            .foregroundStyle(anyAudioOn ? .cyan : .secondary)
+        }
+        .accessibilityLabel("Ride Audio Settings")
     }
 
     private func interruptedRideRecoveryBanner(_ cp: RideRecoveryCheckpoint) -> some View {
@@ -583,6 +595,7 @@ public struct RideCockpitView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+            rideAudioMenu
         }
     }
 

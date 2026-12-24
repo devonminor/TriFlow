@@ -739,6 +739,17 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(restored.telemetry.distanceMeters, 980.0, accuracy: 0.1)
         restored.discardRide()
         XCTAssertNil(restored.recoverableCheckpoint)
+
+        // 6. Spoken text cue formatting & AthleteSettings backward-compatible toggle
+        let cue1 = RouteCue(distanceMeters: 500, title: "Battle Pass Hill", message: "Steady 5% climb ahead")
+        XCTAssertEqual(cue1.spokenText, "Battle Pass Hill. Steady 5% climb ahead")
+        let cue2 = RouteCue(distanceMeters: 1000, title: "Grand Army Plaza", message: "Grand Army Plaza")
+        XCTAssertEqual(cue2.spokenText, "Grand Army Plaza")
+        let defaultSettings = AthleteSettings()
+        XCTAssertTrue(defaultSettings.spokenTextCuesEnabled)
+        let legacyDecoded = try JSONDecoder().decode(AthleteSettings.self, from: Data(#"{"ftpWatts":196}"#.utf8))
+        XCTAssertTrue(legacyDecoded.spokenTextCuesEnabled)
+        XCTAssertEqual(legacyDecoded.ftpWatts, 196)
     }
 }
 

@@ -320,7 +320,9 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var allowSimulatedTrainer: Bool
     /// Synthesized 3-2-1-GO interval countdown and virtual gear-shift audio cues (mixes cleanly with Spotify).
     public var rideAudioCuesEnabled: Bool
-    /// Master volume (0.0...1.0) for synthesized ride cues.
+    /// Speak workout coach prompts and GPX route text cues out loud (gently ducks Spotify while speaking).
+    public var spokenTextCuesEnabled: Bool
+    /// Master volume (0.0...1.0) for synthesized ride cues and spoken announcements.
     public var rideAudioVolume: Double
     /// Optional subtle wind & freehub ambient audio in Virtual World.
     public var rideAmbientAudioEnabled: Bool
@@ -433,6 +435,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         autoSyncStrava: Bool = false,
         allowSimulatedTrainer: Bool = false,
         rideAudioCuesEnabled: Bool = true,
+        spokenTextCuesEnabled: Bool = true,
         rideAudioVolume: Double = 0.70,
         rideAmbientAudioEnabled: Bool = false,
         showVirtualPacers: Bool = true
@@ -474,6 +477,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.autoSyncStrava = autoSyncStrava
         self.allowSimulatedTrainer = allowSimulatedTrainer
         self.rideAudioCuesEnabled = rideAudioCuesEnabled
+        self.spokenTextCuesEnabled = spokenTextCuesEnabled
         self.rideAudioVolume = max(0.0, min(1.0, rideAudioVolume))
         self.rideAmbientAudioEnabled = rideAmbientAudioEnabled
         self.showVirtualPacers = showVirtualPacers
@@ -524,6 +528,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.autoSyncStrava = try c.decodeIfPresent(Bool.self, forKey: .autoSyncStrava) ?? defaults.autoSyncStrava
         self.allowSimulatedTrainer = try c.decodeIfPresent(Bool.self, forKey: .allowSimulatedTrainer) ?? defaults.allowSimulatedTrainer
         self.rideAudioCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAudioCuesEnabled) ?? defaults.rideAudioCuesEnabled
+        self.spokenTextCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .spokenTextCuesEnabled) ?? defaults.spokenTextCuesEnabled
         self.rideAudioVolume = max(0.0, min(1.0, try c.decodeIfPresent(Double.self, forKey: .rideAudioVolume) ?? defaults.rideAudioVolume))
         self.rideAmbientAudioEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAmbientAudioEnabled) ?? defaults.rideAmbientAudioEnabled
         self.showVirtualPacers = try c.decodeIfPresent(Bool.self, forKey: .showVirtualPacers) ?? defaults.showVirtualPacers

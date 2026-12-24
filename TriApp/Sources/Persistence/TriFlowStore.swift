@@ -20,8 +20,10 @@ public final class TriFlowStore: ObservableObject {
             saveSettings()
             rideEngine.settings = settings
             rideAudioService.isCuesEnabled = settings.rideAudioCuesEnabled
+            rideAudioService.isSpokenCuesEnabled = settings.spokenTextCuesEnabled
             rideAudioService.volume = settings.rideAudioVolume
             rideAudioService.isAmbientEnabled = settings.rideAmbientAudioEnabled
+            rideAudioService.preferredLanguageCode = settings.language.rawValue
             if !BuildSimulationPolicy.isSimulationAllowedInThisBuild || !settings.allowSimulatedTrainer {
                 if sensorManager.useSimulator {
                     sensorManager.useSimulator = false
@@ -143,8 +145,10 @@ public final class TriFlowStore: ObservableObject {
         self.rideEngine = RideSessionEngine(sensorManager: sensorManager, settings: loadedSettings)
         let audio = RideAudioCueService()
         audio.isCuesEnabled = loadedSettings.rideAudioCuesEnabled
+        audio.isSpokenCuesEnabled = loadedSettings.spokenTextCuesEnabled
         audio.volume = loadedSettings.rideAudioVolume
         audio.isAmbientEnabled = loadedSettings.rideAmbientAudioEnabled
+        audio.preferredLanguageCode = loadedSettings.language.rawValue
         self.rideAudioService = audio
         self.healthKitService = HealthKitSyncService()
         self.stravaService = StravaSyncService()
