@@ -39,8 +39,11 @@ public enum VirtualShiftingEngine {
         let speed = virtualSpeedMPS(cadenceRPM: cadenceRPM, gear: gear, config: config)
         let totalMass = max(40.0, riderMassKg + bikeMassKg)
 
-        // Scale slope by configured trainer difficulty (matches Zwift's Trainer Difficulty slider)
-        let scaledGrade = (gradePercent * config.trainerDifficulty) / 100.0
+        // Scale slope by configured trainer difficulty with comfortable capping
+        let scaledGrade = scaledTrainerGrade(
+            roadGradePercent: gradePercent,
+            trainerDifficulty: config.trainerDifficulty
+        ) / 100.0
         let slopeAngle = atan(scaledGrade)
 
         let fGravity = totalMass * gravity * sin(slopeAngle)
@@ -50,6 +53,49 @@ public enum VirtualShiftingEngine {
 
         let watts = totalForce * speed
         return max(50, min(1500, Int(watts.rounded())))
+    }
+
+    /// Output policy for trainer resistance only — never alters virtual road speed physics.
+    /// Clamps raw road grade to ±15%; when Trainer Difficulty < 100%, caps comfortable grade to ±8% before scaling.
+    public static func scaledTrainerGrade(
+        roadGradePercent: Double,
+        trainerDifficulty: Double
+    ) -> Double {
+        guard roadGradePercent.isFinite else { return 0.0 }
+        let difficulty = max(0.0, min(1.0, trainerDifficulty))
+        let clamped = max(-15.0, min(15.0, roadGradePercent))
+        if difficulty < 0.999 {
+            return max(-8.0, min(8.0, clamped)) * difficulty
+        }
+        return clamped
+    }
+
+    /// Speed-aware exponential smoother for trainer grade changes so resistance ramps smoothly into climbs
+    /// instead of jolting on sharp GPX elevation transitions, while releasing promptly when cresting.
+    public static func smoothTrainerGrade(
+        current: Double,
+        target: Double,
+        speedMPS: Double,
+        dt: Double
+    ) -> Double {
+        let clampedDt = max(0.0, min(2.0, dt))
+        guard clampedDt > 0 else { return current }
+        let speed = max(0.0, speedMPS)
+        let tau: Double
+        if target > current + 0.05 {
+            var riseTau = 0.50 + speed / gravity
+            if current < 0.5 {
+                riseTau += 0.70 * speed / gravity
+            }
+            tau = riseTau
+        } else {
+            tau = 0.30
+        }
+        var next = current + (target - current) * (1.0 - exp(-clampedDt / max(0.05, tau)))
+        if abs(next - target) < 0.01 {
+            next = target
+        }
+        return max(-15.0, min(15.0, next))
     }
 
     /// Solves steady-state road speed (m/s) from actual measured power (W) and road gradient (%)

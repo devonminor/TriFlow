@@ -113,13 +113,31 @@ public struct SettingsView: View {
 
             Section("Trainer & Zwift Cog Virtual Shifting") {
                 Toggle("24-Speed Software Virtual Shifting", isOn: $store.settings.virtualShifting.isEnabled)
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Trainer Difficulty: \(Int((store.settings.virtualShifting.trainerDifficulty * 100).rounded()))%")
-                    Slider(value: $store.settings.virtualShifting.trainerDifficulty, in: 0.25...1.0, step: 0.05)
+                    Slider(value: $store.settings.virtualShifting.trainerDifficulty, in: 0.0...1.0, step: 0.05)
+                    Text("Scales hill resistance sent to your trainer with smooth grade ramping without changing your virtual road speed.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 Toggle("3-Second Power Smoothing Display", isOn: $store.settings.threeSecondPowerSmoothing)
                 Toggle("ERG Anti-Death-Spiral Guard", isOn: $store.settings.ergRecoveryGuardEnabled)
-                Toggle("Auto-Pause When Coasting", isOn: $store.settings.autoPauseEnabled)
+                Toggle("Smart Auto-Pause (5s Work / 15s Recovery)", isOn: $store.settings.autoPauseEnabled)
+            }
+
+            Section("Ride Audio & 3D World") {
+                Toggle("3-2-1-GO & Gear Shift Audio Cues", isOn: $store.settings.rideAudioCuesEnabled)
+                if store.settings.rideAudioCuesEnabled || store.settings.rideAmbientAudioEnabled {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Audio Cue Volume: \(Int((store.settings.rideAudioVolume * 100).rounded()))%")
+                        Slider(value: $store.settings.rideAudioVolume, in: 0.1...1.0, step: 0.05)
+                    }
+                }
+                Toggle("Ambient Wind Sound", isOn: $store.settings.rideAmbientAudioEnabled)
+                Toggle("AI Pacer Cyclists in Virtual World", isOn: $store.settings.showVirtualPacers)
+                Text("Audio cues mix cleanly over Spotify without pausing your music.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Apple Health & Fitness") {

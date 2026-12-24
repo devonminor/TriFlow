@@ -657,6 +657,89 @@ final class TriCoreTests: XCTestCase {
         let taperRef = CalendarDayKey.date(from: "2027-04-12")!
         XCTAssertEqual(race.trainingPhaseLabel(from: taperRef), "Taper")
     }
+
+    @MainActor
+    func testSmoothTrainerGradeAutoPauseIntervalGateAndRecoveryCheckpoint() throws {
+        // 1. Trainer difficulty grade scaling: caps at ±8% when difficulty < 100%, ±15% at 100%
+        XCTAssertEqual(VirtualShiftingEngine.scaledTrainerGrade(roadGradePercent: 12.0, trainerDifficulty: 0.5), 4.0, accuracy: 0.001)
+        XCTAssertEqual(VirtualShiftingEngine.scaledTrainerGrade(roadGradePercent: 12.0, trainerDifficulty: 1.0), 12.0, accuracy: 0.001)
+        XCTAssertEqual(VirtualShiftingEngine.scaledTrainerGrade(roadGradePercent: 22.0, trainerDifficulty: 1.0), 15.0, accuracy: 0.001)
+        XCTAssertEqual(VirtualShiftingEngine.scaledTrainerGrade(roadGradePercent: 6.0, trainerDifficulty: 0.0), 0.0, accuracy: 0.001)
+
+        // 2. Speed-aware exponential grade smoothing: climbs ramp more gently than cresting release
+        let climbStep = VirtualShiftingEngine.smoothTrainerGrade(current: 0.0, target: 6.0, speedMPS: 10.0, dt: 0.5)
+        let crestStep = VirtualShiftingEngine.smoothTrainerGrade(current: 6.0, target: 0.0, speedMPS: 10.0, dt: 0.5)
+        XCTAssertGreaterThan(climbStep, 0.0)
+        XCTAssertLessThan(climbStep, 3.0)
+        XCTAssertLessThan(crestStep, 2.0)
+
+        // 3. Context-aware auto-pause thresholds (5s hard work vs 15s warmup/recovery/free-ride)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let cpURL = tempDir.appendingPathComponent("checkpoint.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sensors = SensorManager()
+        let settings = AthleteSettings(ftpWatts: 200)
+        let engine = RideSessionEngine(sensorManager: sensors, settings: settings, checkpointURL: cpURL)
+        let workout = StructuredWorkout(
+            title: "Test Intervals",
+            steps: [
+                WorkoutStep(kind: .warmup, name: "Warmup", durationSeconds: 60, startPowerFractionFTP: 0.50, endPowerFractionFTP: 0.65),
+                WorkoutStep(kind: .intervalOn, name: "Threshold", durationSeconds: 120, startPowerFractionFTP: 0.95),
+                WorkoutStep(kind: .intervalOff, name: "Recovery", durationSeconds: 60, startPowerFractionFTP: 0.55)
+            ]
+        )
+        engine.activeWorkout = workout
+        engine.currentStepIndex = 0
+        XCTAssertEqual(engine.autoPauseThresholdSeconds(), 15)
+        engine.currentStepIndex = 1
+        XCTAssertEqual(engine.autoPauseThresholdSeconds(), 5)
+        engine.currentStepIndex = 2
+        XCTAssertEqual(engine.autoPauseThresholdSeconds(), 15)
+
+        // 4. Distance-matched 15s upcoming interval gate
+        engine.currentStepIndex = 0
+        engine.stepElapsedSeconds = 20 // 40s left -> no gate yet
+        XCTAssertNil(engine.computeUpcomingIntervalGate(speedMPS: 10.0))
+
+        engine.stepElapsedSeconds = 50 // 10s left -> gate at 100m ahead colored to Threshold
+        let gate = try XCTUnwrap(engine.computeUpcomingIntervalGate(speedMPS: 10.0))
+        XCTAssertEqual(gate.secondsRemaining, 10.0, accuracy: 0.01)
+        XCTAssertEqual(gate.distanceAheadMeters, 100.0, accuracy: 0.1)
+        XCTAssertEqual(gate.nextStepName, "Threshold")
+        XCTAssertFalse(gate.isFinishGate)
+
+        engine.currentStepIndex = 2
+        engine.stepElapsedSeconds = 52 // 8s left on final step -> Finish gate
+        let finishGate = try XCTUnwrap(engine.computeUpcomingIntervalGate(speedMPS: 8.0))
+        XCTAssertTrue(finishGate.isFinishGate)
+        XCTAssertEqual(finishGate.distanceAheadMeters, 64.0, accuracy: 0.1)
+
+        // 5. Crash recovery checkpoint save & restore across a fresh RideSessionEngine instance
+        engine.isRiding = true
+        engine.currentStepIndex = 1
+        engine.stepElapsedSeconds = 45
+        engine.virtualGear = 16
+        engine.telemetry.elapsedSeconds = 105
+        engine.telemetry.distanceMeters = 980.0
+        engine.telemetry.elevationGainMeters = 18.5
+        engine.saveRecoveryCheckpointNow()
+
+        let restored = RideSessionEngine(sensorManager: SensorManager(), settings: settings, checkpointURL: cpURL)
+        let loadedCP = try XCTUnwrap(restored.recoverableCheckpoint)
+        XCTAssertEqual(loadedCP.elapsedSeconds, 105, accuracy: 0.1)
+        XCTAssertEqual(loadedCP.distanceMeters, 980.0, accuracy: 0.1)
+        XCTAssertEqual(loadedCP.currentStepIndex, 1)
+        XCTAssertEqual(loadedCP.virtualGear, 16)
+
+        XCTAssertTrue(restored.resumeFromCheckpoint())
+        XCTAssertTrue(restored.isRiding)
+        XCTAssertEqual(restored.currentStepIndex, 1)
+        XCTAssertEqual(restored.virtualGear, 16)
+        XCTAssertEqual(restored.telemetry.distanceMeters, 980.0, accuracy: 0.1)
+        restored.discardRide()
+        XCTAssertNil(restored.recoverableCheckpoint)
+    }
 }
 
 

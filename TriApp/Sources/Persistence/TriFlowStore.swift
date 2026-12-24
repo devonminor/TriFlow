@@ -19,6 +19,9 @@ public final class TriFlowStore: ObservableObject {
         didSet {
             saveSettings()
             rideEngine.settings = settings
+            rideAudioService.isCuesEnabled = settings.rideAudioCuesEnabled
+            rideAudioService.volume = settings.rideAudioVolume
+            rideAudioService.isAmbientEnabled = settings.rideAmbientAudioEnabled
             if !BuildSimulationPolicy.isSimulationAllowedInThisBuild || !settings.allowSimulatedTrainer {
                 if sensorManager.useSimulator {
                     sensorManager.useSimulator = false
@@ -31,6 +34,7 @@ public final class TriFlowStore: ObservableObject {
 
     public let sensorManager: SensorManager
     public let rideEngine: RideSessionEngine
+    public let rideAudioService: RideAudioCueService
     public let healthKitService: HealthKitSyncService
     public let stravaService: StravaSyncService
     public let spotifyService: SpotifyPlaybackService
@@ -137,6 +141,11 @@ public final class TriFlowStore: ObservableObject {
         self.settings = loadedSettings
         self.sensorManager = SensorManager()
         self.rideEngine = RideSessionEngine(sensorManager: sensorManager, settings: loadedSettings)
+        let audio = RideAudioCueService()
+        audio.isCuesEnabled = loadedSettings.rideAudioCuesEnabled
+        audio.volume = loadedSettings.rideAudioVolume
+        audio.isAmbientEnabled = loadedSettings.rideAmbientAudioEnabled
+        self.rideAudioService = audio
         self.healthKitService = HealthKitSyncService()
         self.stravaService = StravaSyncService()
         self.spotifyService = SpotifyPlaybackService()
@@ -187,13 +196,22 @@ public final class TriFlowStore: ObservableObject {
     }
 
     private func wireWatchConnectivity() {
-        // iPhone -> Watch live telemetry at 1 Hz
+        // Non-intrusive Spotify-safe audio cues (3-2-1-GO countdown, shift clicks)
+        rideEngine.onAudioCueEvent = { [weak self] event in
+            self?.rideAudioService.handleEvent(event)
+        }
+
+        // iPhone -> Watch live telemetry at 1 Hz + optional ambient wind modulation
         rideEngine.onTelemetryTick = { [weak self] telemetry in
             guard let self else { return }
             self.watchBridge.sendTelemetryToWatch(
                 telemetry,
                 isRiding: self.rideEngine.isRiding,
                 units: self.settings.unitSystem
+            )
+            self.rideAudioService.updateAmbient(
+                speedMPS: telemetry.speedMetersPerSecond,
+                isRiding: self.rideEngine.isRiding && !self.rideEngine.isPaused
             )
         }
 

@@ -1,13 +1,59 @@
 import SwiftUI
 import SceneKit
+import QuartzCore
 import TriCore
 
+/// Broadcast-style 3D camera modes for Virtual World cycling.
+public enum VirtualCameraMode: String, CaseIterable, Identifiable, Sendable {
+    case motoChase = "Moto"
+    case autoBroadcast = "Auto TV"
+    case helicopter = "Heli"
+    case lowWheel = "Low"
+    case frontQuarter = "Front"
+    case roadside = "Fly-By"
+
+    public var id: String { rawValue }
+
+    public var icon: String {
+        switch self {
+        case .motoChase: return "video.fill"
+        case .autoBroadcast: return "sparkles.tv.fill"
+        case .helicopter: return "airplane"
+        case .lowWheel: return "circle.dotted.circle"
+        case .frontQuarter: return "person.crop.rectangle"
+        case .roadside: return "camera.viewfinder"
+        }
+    }
+}
+
+/// Atmospheric lighting presets for the 3D Virtual World.
+public enum VirtualLightingMode: String, CaseIterable, Identifiable, Sendable {
+    case daylight = "Day"
+    case goldenHour = "Sunset"
+    case eveningLights = "Night"
+    case powerGlow = "Power"
+
+    public var id: String { rawValue }
+
+    public var icon: String {
+        switch self {
+        case .daylight: return "sun.max.fill"
+        case .goldenHour: return "sunset.fill"
+        case .eveningLights: return "moon.stars.fill"
+        case .powerGlow: return "bolt.fill"
+        }
+    }
+}
+
 /// Smooth 60 FPS Metal-backed 3D Virtual World powered by Apple SceneKit (`SCNSceneRendererDelegate`).
-/// Inspired by open-source 3D cycling engines (REZVIVO, VeloPopuli, Serpentine):
-/// - True 60 FPS distance & cadence interpolation (zero 1 Hz blinking/jumping),
-/// - 42 linked 3D road segments dynamically contoured to the route's upcoming elevation hills, descents, and bends,
-/// - Painted road climb chevrons when grade >= +2.5% + flanking 3D terrain embankments & distant mountain skyline,
-/// - Articulated 3D cyclist with spinning spoked wheels, cadence-synced pedaling legs, bike slope pitch, and climbing sway.
+/// Features:
+/// - True 60 FPS distance, cadence, and grade interpolation,
+/// - 44 linked 3D road segments dynamically contoured to upcoming hills, descents, and bends,
+/// - Broadcast camera director (Moto, Auto TV, Helicopter, Low Wheel, Front 3/4, Roadside Fly-By, Stationary Orbit),
+/// - Distance-matched glowing 3D interval gates appearing 15s before interval transitions,
+/// - Dynamic rider posture (out-of-the-saddle climbing/sprinting, aero descent tuck, idle rest),
+/// - Toggleable AI pacer & companion cyclists + oncoming rider with real road physics,
+/// - Time-of-day lighting (Daylight, Sunset, Evening Streetlights, and Power-Reactive Glow).
 public struct VirtualWorldSceneView: View {
     public let route: RouteCourse
     public let theme: VirtualWorldTheme
@@ -15,8 +61,14 @@ public struct VirtualWorldSceneView: View {
     public let cadenceRPM: Double
     public let gradePercent: Double
     public let distanceMeters: Double
+    public let powerWatts: Int
+    public let ftpWatts: Int
     public let powerZoneHex: String
     public let showUpcomingGate: Bool
+    public let upcomingGate: UpcomingIntervalGate?
+    public let cameraMode: VirtualCameraMode
+    public let lightingMode: VirtualLightingMode
+    public let showPacers: Bool
     public let isRiding: Bool
 
     public init(
@@ -26,8 +78,14 @@ public struct VirtualWorldSceneView: View {
         cadenceRPM: Double = 85,
         gradePercent: Double,
         distanceMeters: Double,
+        powerWatts: Int = 0,
+        ftpWatts: Int = 220,
         powerZoneHex: String,
         showUpcomingGate: Bool = false,
+        upcomingGate: UpcomingIntervalGate? = nil,
+        cameraMode: VirtualCameraMode = .motoChase,
+        lightingMode: VirtualLightingMode = .daylight,
+        showPacers: Bool = true,
         isRiding: Bool = false
     ) {
         self.route = route
@@ -36,8 +94,14 @@ public struct VirtualWorldSceneView: View {
         self.cadenceRPM = cadenceRPM
         self.gradePercent = gradePercent
         self.distanceMeters = distanceMeters
+        self.powerWatts = powerWatts
+        self.ftpWatts = ftpWatts
         self.powerZoneHex = powerZoneHex
         self.showUpcomingGate = showUpcomingGate
+        self.upcomingGate = upcomingGate
+        self.cameraMode = cameraMode
+        self.lightingMode = lightingMode
+        self.showPacers = showPacers
         self.isRiding = isRiding
     }
 
@@ -49,8 +113,14 @@ public struct VirtualWorldSceneView: View {
             cadenceRPM: cadenceRPM,
             gradePercent: gradePercent,
             distanceMeters: distanceMeters,
+            powerWatts: powerWatts,
+            ftpWatts: ftpWatts,
             powerZoneHex: powerZoneHex,
             showUpcomingGate: showUpcomingGate,
+            upcomingGate: upcomingGate,
+            cameraMode: cameraMode,
+            lightingMode: lightingMode,
+            showPacers: showPacers,
             isRiding: isRiding
         )
     }
@@ -170,15 +240,21 @@ private struct SceneKitWorldRepresentable: UIViewRepresentable {
     let cadenceRPM: Double
     let gradePercent: Double
     let distanceMeters: Double
+    let powerWatts: Int
+    let ftpWatts: Int
     let powerZoneHex: String
     let showUpcomingGate: Bool
+    let upcomingGate: UpcomingIntervalGate?
+    let cameraMode: VirtualCameraMode
+    let lightingMode: VirtualLightingMode
+    let showPacers: Bool
     let isRiding: Bool
 
     func makeCoordinator() -> VirtualWorldCoordinator { VirtualWorldCoordinator() }
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView()
-        context.coordinator.configure(view: view, theme: theme, route: route)
+        context.coordinator.configure(view: view, theme: theme, route: route, lighting: lightingMode)
         return view
     }
 
@@ -190,8 +266,14 @@ private struct SceneKitWorldRepresentable: UIViewRepresentable {
             cadenceRPM: cadenceRPM,
             gradePercent: gradePercent,
             distanceMeters: distanceMeters,
+            powerWatts: powerWatts,
+            ftpWatts: ftpWatts,
             zoneHex: powerZoneHex,
             showGate: showUpcomingGate,
+            upcomingGate: upcomingGate,
+            cameraMode: cameraMode,
+            lightingMode: lightingMode,
+            showPacers: showPacers,
             isRiding: isRiding
         )
     }
@@ -204,15 +286,21 @@ private struct SceneKitWorldRepresentable: NSViewRepresentable {
     let cadenceRPM: Double
     let gradePercent: Double
     let distanceMeters: Double
+    let powerWatts: Int
+    let ftpWatts: Int
     let powerZoneHex: String
     let showUpcomingGate: Bool
+    let upcomingGate: UpcomingIntervalGate?
+    let cameraMode: VirtualCameraMode
+    let lightingMode: VirtualLightingMode
+    let showPacers: Bool
     let isRiding: Bool
 
     func makeCoordinator() -> VirtualWorldCoordinator { VirtualWorldCoordinator() }
 
     func makeNSView(context: Context) -> SCNView {
         let view = SCNView()
-        context.coordinator.configure(view: view, theme: theme, route: route)
+        context.coordinator.configure(view: view, theme: theme, route: route, lighting: lightingMode)
         return view
     }
 
@@ -224,8 +312,14 @@ private struct SceneKitWorldRepresentable: NSViewRepresentable {
             cadenceRPM: cadenceRPM,
             gradePercent: gradePercent,
             distanceMeters: distanceMeters,
+            powerWatts: powerWatts,
+            ftpWatts: ftpWatts,
             zoneHex: powerZoneHex,
             showGate: showUpcomingGate,
+            upcomingGate: upcomingGate,
+            cameraMode: cameraMode,
+            lightingMode: lightingMode,
+            showPacers: showPacers,
             isRiding: isRiding
         )
     }
@@ -233,10 +327,13 @@ private struct SceneKitWorldRepresentable: NSViewRepresentable {
 #endif
 
 /// 60 FPS `SCNSceneRendererDelegate` coordinator rendering contoured 3D elevation segments,
-/// curves, climb chevrons, distant mountain ridges, biome vegetation, and an animated pedaling cyclist.
+/// curves, climb chevrons, streetlights, distant mountain ridges, biome vegetation,
+/// broadcast cameras, distance-matched interval gates, AI pacer cyclists, and a dynamic pedaling rider.
 private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate {
     private let scene = SCNScene()
     private let cameraNode = SCNNode()
+    private let sunNode = SCNNode()
+    private let ambientNode = SCNNode()
     private let bikeRoot = SCNNode()
     private let riderUpperBody = SCNNode()
     private let frontWheelNode = SCNNode()
@@ -246,6 +343,8 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private let leftCalfPivot = SCNNode()
     private let rightCalfPivot = SCNNode()
     private let tailLightMaterial = SCNMaterial()
+    private let edgeLineMaterial = SCNMaterial()
+    private let lampBulbMaterial = SCNMaterial()
 
     private struct RoadSegmentNodes {
         let root: SCNNode
@@ -257,15 +356,62 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let rightBank: SCNNode
         let leftPost: SCNNode
         let rightPost: SCNNode
+        let streetLamp: SCNNode
+    }
+
+    private final class PacerBot {
+        let root: SCNNode
+        let frontWheel: SCNNode
+        let rearWheel: SCNNode
+        let leftLeg: SCNNode
+        let rightLeg: SCNNode
+        let upperBody: SCNNode
+        let ftpFraction: Double
+        let isOncoming: Bool
+        var distanceMeters: Double
+        var lateralOffset: Double
+        var speedMPS: Double
+        var wheelAngle: Double = 0
+        var crankAngle: Double
+
+        init(
+            root: SCNNode,
+            frontWheel: SCNNode,
+            rearWheel: SCNNode,
+            leftLeg: SCNNode,
+            rightLeg: SCNNode,
+            upperBody: SCNNode,
+            ftpFraction: Double,
+            isOncoming: Bool,
+            distanceMeters: Double,
+            lateralOffset: Double,
+            initialPhase: Double
+        ) {
+            self.root = root
+            self.frontWheel = frontWheel
+            self.rearWheel = rearWheel
+            self.leftLeg = leftLeg
+            self.rightLeg = rightLeg
+            self.upperBody = upperBody
+            self.ftpFraction = ftpFraction
+            self.isOncoming = isOncoming
+            self.distanceMeters = distanceMeters
+            self.lateralOffset = lateralOffset
+            self.speedMPS = 8.5
+            self.crankAngle = initialPhase
+        }
     }
 
     private var segments: [RoadSegmentNodes] = []
     private var sceneryProps: [(node: SCNNode, lateralOffset: Double, zAnchorOffset: Double)] = []
     private var mountainNodes: [SCNNode] = []
     private var cloudNodes: [SCNNode] = []
+    private var pacerBots: [PacerBot] = []
     private var gateNode: SCNNode?
     private var gateMaterial = SCNMaterial()
+    private var gateCurtainMaterial = SCNMaterial()
     private var currentTheme: VirtualWorldTheme?
+    private var currentLighting: VirtualLightingMode?
 
     // Thread-safe telemetry snapshot updated from SwiftUI, consumed at 60 FPS by SceneKit render thread
     private let lock = NSLock()
@@ -274,10 +420,17 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private var targetCadenceRPM: Double = 0
     private var targetGradePercent: Double = 0
     private var targetDistanceMeters: Double = 0
+    private var targetPowerWatts: Int = 0
+    private var targetFTPWatts: Int = 220
     private var targetIsRiding: Bool = false
     private var targetShowGate: Bool = false
+    private var targetUpcomingGate: UpcomingIntervalGate?
+    private var targetGateTimestamp: TimeInterval = 0
     private var targetZoneHex: String = "#338CFF"
     private var pendingTheme: VirtualWorldTheme = .coastalIsland
+    private var pendingCameraMode: VirtualCameraMode = .motoChase
+    private var pendingLightingMode: VirtualLightingMode = .daylight
+    private var pendingShowPacers: Bool = true
 
     // Continuous 60 FPS interpolated state
     private var lastFrameTime: TimeInterval?
@@ -285,8 +438,16 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private var smoothedSpeed: Double = 0
     private var smoothedGrade: Double = 0
     private var smoothedCadence: Double = 0
+    private var smoothedPowerRatio: Double = 0.65
+    private var standFactor: Double = 0
+    private var aeroFactor: Double = 0
     private var crankAngle: Double = 0
     private var wheelAngle: Double = 0
+    private var orbitPhase: Double = 0
+    private var roadsideZOffset: Double = -26.0
+    private var broadcastShotIndex: Int = 0
+    private var broadcastShotElapsed: Double = 0
+    private var pacersSeeded: Bool = false
     private var roadSegmentLength: Double = 6.0
     private let segmentCount: Int = 44
 
@@ -296,9 +457,10 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private typealias PlatformColor = NSColor
     #endif
 
-    func configure(view: SCNView, theme: VirtualWorldTheme, route: RouteCourse) {
+    func configure(view: SCNView, theme: VirtualWorldTheme, route: RouteCourse, lighting: VirtualLightingMode) {
         activeRoute = route
         pendingTheme = theme
+        pendingLightingMode = lighting
         view.scene = scene
         view.delegate = self
         view.antialiasingMode = .multisampling4X
@@ -306,56 +468,43 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         view.isPlaying = true
         view.preferredFramesPerSecond = 60
 
-        // Chase camera framed so the ENTIRE cyclist & wheels sit cleanly at 34%–46% from top
-        // (completely ABOVE the bottom telemetry HUD) while steep climbs soar upward into the sky
         cameraNode.camera = SCNCamera()
         cameraNode.camera?.zNear = 0.2
         cameraNode.camera?.zFar = 580
         cameraNode.camera?.fieldOfView = 58
-        cameraNode.position = SCNVector3(0, 1.55, 3.8)
-        cameraNode.eulerAngles = SCNVector3(-0.24, 0, 0)
+        cameraNode.position = SCNVector3(SCNFloat(0), SCNFloat(1.55), SCNFloat(3.8))
+        cameraNode.eulerAngles = SCNVector3(SCNFloat(-0.24), SCNFloat(0), SCNFloat(0))
         scene.rootNode.addChildNode(cameraNode)
 
-        // Warm directional sunlight + crisp hemisphere fill
-        let sun = SCNNode()
-        sun.light = SCNLight()
-        sun.light?.type = .directional
-        sun.light?.intensity = 1350
-        sun.light?.color = PlatformColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
-        sun.eulerAngles = SCNVector3(-0.68, 0.48, 0)
-        scene.rootNode.addChildNode(sun)
+        sunNode.light = SCNLight()
+        sunNode.light?.type = .directional
+        sunNode.light?.intensity = 1350
+        sunNode.light?.color = PlatformColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
+        sunNode.eulerAngles = SCNVector3(SCNFloat(-0.68), SCNFloat(0.48), SCNFloat(0))
+        scene.rootNode.addChildNode(sunNode)
 
-        let ambient = SCNNode()
-        ambient.light = SCNLight()
-        ambient.light?.type = .ambient
-        ambient.light?.intensity = 520
-        ambient.light?.color = PlatformColor(red: 0.72, green: 0.84, blue: 1.0, alpha: 1)
-        scene.rootNode.addChildNode(ambient)
+        ambientNode.light = SCNLight()
+        ambientNode.light?.type = .ambient
+        ambientNode.light?.intensity = 520
+        ambientNode.light?.color = PlatformColor(red: 0.72, green: 0.84, blue: 1.0, alpha: 1)
+        scene.rootNode.addChildNode(ambientNode)
 
-        // Build 44 contoured road segments + flanking hillside terrain embankments
         buildRoadRibbon()
-
-        // Build distant mountain ridge silhouettes for horizon parallax
         buildMountainSkyline()
-
-        // Build drifting stylized sky clouds
         buildClouds()
-
-        // Build biome-aware roadside vegetation & landmarks
         buildSceneryProps(for: theme)
 
-        // Build glowing interval arch gate
         let gate = buildIntervalGate()
         gate.isHidden = true
         scene.rootNode.addChildNode(gate)
         gateNode = gate
 
-        // Build articulated 3D bike + pedaling cyclist positioned cleanly in the visible upper viewport
         buildArticulatedCyclist()
-        bikeRoot.position = SCNVector3(0, 0.08, -3.8)
+        bikeRoot.position = SCNVector3(SCNFloat(0), SCNFloat(0.08), SCNFloat(-3.8))
         scene.rootNode.addChildNode(bikeRoot)
 
-        applyTheme(theme)
+        buildPacerBots()
+        applyAtmosphere(theme: theme, lighting: lighting, zoneHex: "#338CFF")
     }
 
     func pushTelemetry(
@@ -365,8 +514,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         cadenceRPM: Double,
         gradePercent: Double,
         distanceMeters: Double,
+        powerWatts: Int,
+        ftpWatts: Int,
         zoneHex: String,
         showGate: Bool,
+        upcomingGate: UpcomingIntervalGate?,
+        cameraMode: VirtualCameraMode,
+        lightingMode: VirtualLightingMode,
+        showPacers: Bool,
         isRiding: Bool
     ) {
         lock.lock()
@@ -376,13 +531,22 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         targetCadenceRPM = cadenceRPM
         targetGradePercent = gradePercent
         targetDistanceMeters = distanceMeters
+        targetPowerWatts = powerWatts
+        targetFTPWatts = max(60, ftpWatts)
         targetZoneHex = zoneHex
         targetShowGate = showGate
+        if upcomingGate != targetUpcomingGate {
+            targetUpcomingGate = upcomingGate
+            targetGateTimestamp = CACurrentMediaTime()
+        }
+        pendingCameraMode = cameraMode
+        pendingLightingMode = lightingMode
+        pendingShowPacers = showPacers
         targetIsRiding = isRiding
         lock.unlock()
     }
 
-    // MARK: - 60 FPS Continuous Interpolation & Procedural Slope Rendering
+    // MARK: - 60 FPS Continuous Interpolation & Procedural World Rendering
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
         let dt: Double
@@ -400,21 +564,32 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let tCadence = targetIsRiding ? targetCadenceRPM : 0.0
         let tGrade = targetGradePercent
         let tDist = targetDistanceMeters
+        let tPower = targetPowerWatts
+        let tFTP = targetFTPWatts
         let showGate = targetShowGate
+        let upcomingGate = targetUpcomingGate
+        let gateStamp = targetGateTimestamp
         let zoneHex = targetZoneHex
+        let camMode = pendingCameraMode
+        let lightMode = pendingLightingMode
+        let showPacers = pendingShowPacers
         let riding = targetIsRiding
         lock.unlock()
 
         if currentTheme != theme {
-            applyTheme(theme)
             rebuildSceneryForTheme(theme)
         }
+        if currentTheme != theme || currentLighting != lightMode {
+            applyAtmosphere(theme: theme, lighting: lightMode, zoneHex: zoneHex)
+        }
 
-        // Smooth velocity, cadence, and grade at 60 FPS
+        // Smooth velocity, cadence, power ratio, and grade at 60 FPS
         let alpha = min(1.0, dt * 6.0)
         smoothedSpeed += (tSpeed - smoothedSpeed) * alpha
         smoothedCadence += (tCadence - smoothedCadence) * alpha
         smoothedGrade += (tGrade - smoothedGrade) * min(1.0, dt * 3.5)
+        let powerRatio = Double(tPower) / Double(max(60, tFTP))
+        smoothedPowerRatio += (powerRatio - smoothedPowerRatio) * min(1.0, dt * 4.0)
 
         // Advance visualDistance smoothly every frame & softly phase-lock to authoritative 1 Hz distance
         if riding {
@@ -429,11 +604,42 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             visualDistance = tDist
         }
 
-        // Update animated bike wheels, pedaling legs, pitch, and climbing sway
-        animateCyclist(dt: dt, speed: smoothedSpeed, cadence: smoothedCadence, grade: smoothedGrade, zoneHex: zoneHex)
+        // Dynamic Power-Reactive Glow mode updates emissive road edges & lamps in real time
+        if lightMode == .powerGlow {
+            let zCol = colorFromHex(zoneHex)
+            let pulse = 0.65 + 0.35 * sin(crankAngle * 1.5)
+            let reactive = zCol.withAlphaComponent(CGFloat(max(0.45, min(1.0, pulse))))
+            edgeLineMaterial.emission.contents = reactive
+            lampBulbMaterial.diffuse.contents = zCol
+            lampBulbMaterial.emission.contents = reactive
+        }
 
-        // Contour all 44 road segments to the REAL upcoming elevation & curve profile!
-        updateContouredRoadAndScenery(route: route, baseDistance: visualDistance, showGate: showGate, zoneHex: zoneHex)
+        // Update animated bike wheels, dynamic standing/aero rider posture, and pedaling legs
+        animateCyclist(
+            dt: dt,
+            speed: smoothedSpeed,
+            cadence: smoothedCadence,
+            grade: smoothedGrade,
+            powerRatio: smoothedPowerRatio,
+            riding: riding,
+            zoneHex: zoneHex
+        )
+
+        // Contour road segments, trees, interval gate, AI pacers, and broadcast camera
+        updateContouredWorld(
+            route: route,
+            baseDistance: visualDistance,
+            dt: dt,
+            riding: riding,
+            ftpWatts: tFTP,
+            showGate: showGate,
+            upcomingGate: upcomingGate,
+            gateStamp: gateStamp,
+            zoneHex: zoneHex,
+            cameraMode: camMode,
+            lightingMode: lightMode,
+            showPacers: showPacers
+        )
 
         // Gentle sky cloud drift
         for (idx, cloud) in cloudNodes.enumerated() {
@@ -443,36 +649,39 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         }
     }
 
-    private func updateContouredRoadAndScenery(
+    private func updateContouredWorld(
         route: RouteCourse,
         baseDistance: Double,
+        dt: Double,
+        riding: Bool,
+        ftpWatts: Int,
         showGate: Bool,
-        zoneHex: String
+        upcomingGate: UpcomingIntervalGate?,
+        gateStamp: TimeInterval,
+        zoneHex: String,
+        cameraMode: VirtualCameraMode,
+        lightingMode: VirtualLightingMode,
+        showPacers: Bool
     ) {
         let riderPoint = route.point(atDistance: baseDistance)
         let baseElev = riderPoint.elevationMeters
         let baseHeading = riderPoint.headingDegrees
 
-        // Vertical exaggeration (3.0x) makes 3%–10% climbs visually ramp steeply uphill toward the sky!
         let elevExaggeration = 3.0
         let subOffset = baseDistance.truncatingRemainder(dividingBy: roadSegmentLength)
         let baseSegmentIndex = Int(floor(baseDistance / roadSegmentLength))
 
         var lateralX = 0.0
-        var prevX = 0.0
-        var prevY = 0.0
-        var prevZ = 2.0
-
-        // Store road spine for positioning roadside trees & interval gate onto exact terrain height
         var spinePoints: [(z: Double, x: Double, y: Double, pitch: Double, yaw: Double)] = []
         spinePoints.reserveCapacity(segmentCount)
+
+        let showStreetLamps = (lightingMode == .eveningLights || lightingMode == .goldenHour || lightingMode == .powerGlow)
 
         for i in 0..<segmentCount {
             let distAlong = baseDistance + Double(i) * roadSegmentLength - subOffset
             let pt = route.point(atDistance: max(0, distAlong))
             let nextPt = route.point(atDistance: max(0, distAlong + roadSegmentLength))
 
-            // Relative curve angle from rider's current heading
             var dHeading = pt.headingDegrees - baseHeading
             while dHeading > 180 { dHeading -= 360 }
             while dHeading < -180 { dHeading += 360 }
@@ -492,13 +701,11 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
             let seg = segments[i]
             seg.root.position = SCNVector3(SCNFloat(lateralX), SCNFloat(y), SCNFloat(z))
-            seg.root.eulerAngles = SCNVector3(SCNFloat(segPitch), SCNFloat(segYaw), 0)
+            seg.root.eulerAngles = SCNVector3(SCNFloat(segPitch), SCNFloat(segYaw), SCNFloat(0))
 
-            // Alternate dashed center lines smoothly with world segment index
             let worldIdx = baseSegmentIndex + i
             seg.dash.isHidden = (worldIdx % 2 != 0)
 
-            // Show bold glowing forward-pointing climb chevrons when grade >= +2.2%!
             let segGrade = pt.gradePercent
             let showChevron = (segGrade >= 2.2) && (worldIdx % 2 == 0)
             seg.chevronLeft.isHidden = !showChevron
@@ -518,120 +725,447 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 seg.chevronRight.geometry?.firstMaterial?.emission.contents = cColor
             }
 
-            // Roadside mile/guardrail posts every 3 segments for crisp speed sensation
             let showPost = (worldIdx % 3 == 0)
             seg.leftPost.isHidden = !showPost
             seg.rightPost.isHidden = !showPost
+            seg.streetLamp.isHidden = !(showStreetLamps && (worldIdx % 6 == 0))
 
             spinePoints.append((z: z, x: lateralX, y: y, pitch: segPitch, yaw: segYaw))
-            prevX = lateralX
-            prevY = y
-            prevZ = z
         }
 
-        _ = (prevX, prevY, prevZ)
-
-        // Anchor bike height continuously to exact road elevation at bikeZ = -3.8 (5.8m ahead of z=+2.0)
-        // so wheels stay 100% flush on asphalt with zero sinking or popping across segment boundaries!
-        let bikeRoadPt = route.point(atDistance: baseDistance + 5.8)
-        let bikeY = (bikeRoadPt.elevationMeters - baseElev) * elevExaggeration
-        bikeRoot.position.y = SCNFloat(bikeY + 0.06)
-
-        // Keep entire cyclist + wheels at 34%–46% from top (100% ABOVE the bottom HUD)
-        // while letting uphill slopes soar visibly into the sky & alpine peaks!
-        let riderPitch = atan(max(-0.18, min(0.32, smoothedGrade / 100.0 * elevExaggeration)))
-        let camHeight = bikeY + 1.55 - riderPitch * 0.45
-        let camPitch = -0.24 + riderPitch * 0.18
-        cameraNode.position = SCNVector3(0, SCNFloat(camHeight), 3.8)
-        cameraNode.eulerAngles = SCNVector3(SCNFloat(camPitch), 0, 0)
-
-        // Position roadside trees/buttes continuously onto exact route terrain height (zero segment snapping or bouncing!)
-        let propLoopLen = 240.0
+        // Helper to interpolate continuous road spine (x, y, pitch, yaw) at any forward distance
         let maxSpineIdx = max(0, spinePoints.count - 1)
-        for item in sceneryProps {
-            var relDist = (item.zAnchorOffset - baseDistance).truncatingRemainder(dividingBy: propLoopLen)
-            if relDist < 0 { relDist += propLoopLen }
-            let wrappedZ = 8.0 - relDist // continuously scrolls from -232.0 toward +8.0
-            let aheadDist = max(0.0, 2.0 - wrappedZ)
-
-            // Sample continuous elevation directly from the route (never quantized to 6m segments)
-            let propPt = route.point(atDistance: max(0.0, baseDistance + aheadDist))
-            let exactY = (propPt.elevationMeters - baseElev) * elevExaggeration
-
-            // Smoothly interpolate lateral road curve X between adjacent spine points
-            let exactIdx = max(0.0, min(Double(maxSpineIdx), (aheadDist + subOffset) / roadSegmentLength))
+        func sampleRoadPose(aheadDist: Double) -> (x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {
+            let clampedAhead = max(-4.0, min(Double(segmentCount - 2) * roadSegmentLength, aheadDist))
+            let pt = route.point(atDistance: max(0.0, baseDistance + clampedAhead))
+            let exactY = (pt.elevationMeters - baseElev) * elevExaggeration
+            let exactIdx = max(0.0, min(Double(maxSpineIdx), (clampedAhead + subOffset) / roadSegmentLength))
             let i0 = Int(floor(exactIdx))
             let i1 = min(maxSpineIdx, i0 + 1)
             let frac = exactIdx - Double(i0)
-            let interpX = spinePoints[i0].x + (spinePoints[i1].x - spinePoints[i0].x) * frac
+            let x = spinePoints[i0].x + (spinePoints[i1].x - spinePoints[i0].x) * frac
+            let pitch = spinePoints[i0].pitch + (spinePoints[i1].pitch - spinePoints[i0].pitch) * frac
+            let yaw = spinePoints[i0].yaw + (spinePoints[i1].yaw - spinePoints[i0].yaw) * frac
+            let z = 2.0 - clampedAhead
+            return (x, exactY, z, pitch, yaw)
+        }
 
-            // Embed trunk base firmly into the flush grass embankment so trees never float or bob
+        // Anchor bike height continuously to exact road elevation at bikeZ = -3.8 (5.8m ahead of z=+2.0)
+        let bikePose = sampleRoadPose(aheadDist: 5.8)
+        let bikeY = bikePose.y
+        bikeRoot.position = SCNVector3(SCNFloat(bikePose.x), SCNFloat(bikeY + 0.06), SCNFloat(-3.8))
+
+        // Update Broadcast Camera System
+        let riderPitch = atan(max(-0.18, min(0.32, smoothedGrade / 100.0 * elevExaggeration)))
+        updateBroadcastCamera(
+            mode: cameraMode,
+            riding: riding,
+            dt: dt,
+            bikeX: bikePose.x,
+            bikeY: bikeY,
+            riderPitch: riderPitch
+        )
+
+        // Position roadside scenery continuously onto exact route terrain height (never floating or bouncing)
+        let propLoopLen = 240.0
+        for item in sceneryProps {
+            var relDist = (item.zAnchorOffset - baseDistance).truncatingRemainder(dividingBy: propLoopLen)
+            if relDist < 0 { relDist += propLoopLen }
+            let wrappedZ = 8.0 - relDist
+            let aheadDist = max(0.0, 2.0 - wrappedZ)
+            let pose = sampleRoadPose(aheadDist: aheadDist)
             item.node.position = SCNVector3(
-                SCNFloat(interpX + item.lateralOffset),
-                SCNFloat(exactY - 0.26),
+                SCNFloat(pose.x + item.lateralOffset),
+                SCNFloat(pose.y - 0.26),
                 SCNFloat(wrappedZ)
             )
         }
 
-        // Keep majestic distant mountain peaks visibly towering behind the climbing road!
+        // Update AI Pacer & Companion Cyclists
+        updatePacerBots(
+            route: route,
+            baseDistance: baseDistance,
+            dt: dt,
+            riding: riding,
+            ftpWatts: ftpWatts,
+            showPacers: showPacers,
+            sampleRoadPose: sampleRoadPose
+        )
+
+        // Distant mountain skyline
         for (idx, m) in mountainNodes.enumerated() {
             let baseY = 22.0 + Double(idx % 3) * 8.0 + (riderPitch * 32.0)
             m.position.y = SCNFloat(baseY)
         }
 
-        // Update glowing interval gate arch positioned smoothly on the contoured road!
+        // Update Distance-Matched 3D Glowing Interval Gate (appears 15s before interval transition!)
         if let gateNode {
-            gateNode.isHidden = !showGate
-            if showGate {
-                let gateSpacing = 120.0
-                var distToGate = gateSpacing - baseDistance.truncatingRemainder(dividingBy: gateSpacing)
-                if distToGate < 0 { distToGate += gateSpacing }
-                let gateZ = 2.0 - distToGate
-                let gatePt = route.point(atDistance: max(0.0, baseDistance + distToGate))
-                let gateY = (gatePt.elevationMeters - baseElev) * elevExaggeration
-                let exactIdx = max(0.0, min(Double(maxSpineIdx), (distToGate + subOffset) / roadSegmentLength))
-                let i0 = Int(floor(exactIdx))
-                let i1 = min(maxSpineIdx, i0 + 1)
-                let frac = exactIdx - Double(i0)
-                let gateX = spinePoints[i0].x + (spinePoints[i1].x - spinePoints[i0].x) * frac
-                let gatePitch = spinePoints[i0].pitch + (spinePoints[i1].pitch - spinePoints[i0].pitch) * frac
-                let gateYaw = spinePoints[i0].yaw + (spinePoints[i1].yaw - spinePoints[i0].yaw) * frac
-
-                gateNode.position = SCNVector3(SCNFloat(gateX), SCNFloat(gateY), SCNFloat(gateZ))
-                gateNode.eulerAngles = SCNVector3(SCNFloat(gatePitch), SCNFloat(gateYaw), 0)
-                let zCol = colorFromHex(zoneHex)
-                gateMaterial.diffuse.contents = zCol
-                gateMaterial.emission.contents = zCol
+            if let gate = upcomingGate, riding {
+                let elapsedSinceUpdate = max(0.0, min(1.4, CACurrentMediaTime() - gateStamp))
+                let liveAheadFromBike = gate.distanceAheadMeters - smoothedSpeed * elapsedSinceUpdate
+                let aheadFromOrigin = liveAheadFromBike + 5.8
+                if aheadFromOrigin > -3.0 && aheadFromOrigin < 220.0 {
+                    gateNode.isHidden = false
+                    let gPose = sampleRoadPose(aheadDist: aheadFromOrigin)
+                    gateNode.position = SCNVector3(SCNFloat(gPose.x), SCNFloat(gPose.y), SCNFloat(gPose.z))
+                    gateNode.eulerAngles = SCNVector3(SCNFloat(gPose.pitch), SCNFloat(gPose.yaw), SCNFloat(0))
+                    let gCol = colorFromHex(gate.nextZoneHex)
+                    gateMaterial.diffuse.contents = gCol
+                    gateMaterial.emission.contents = gCol
+                    gateCurtainMaterial.diffuse.contents = gCol.withAlphaComponent(0.16)
+                    gateCurtainMaterial.emission.contents = gCol.withAlphaComponent(0.22)
+                } else {
+                    gateNode.isHidden = true
+                }
+            } else if showGate && upcomingGate == nil {
+                // Keep gate hidden between transitions (only appears in the 15s lead window!)
+                gateNode.isHidden = true
+            } else {
+                gateNode.isHidden = true
             }
         }
     }
 
-    private func animateCyclist(dt: Double, speed: Double, cadence: Double, grade: Double, zoneHex: String) {
-        // Spin front & rear spoked wheels smoothly at 60 FPS
+    // MARK: - Broadcast Camera Director
+
+    private func updateBroadcastCamera(
+        mode: VirtualCameraMode,
+        riding: Bool,
+        dt: Double,
+        bikeX: Double,
+        bikeY: Double,
+        riderPitch: Double
+    ) {
+        // Stationary slow-orbit shot when paused/pre-ride in Auto TV mode (prevents static frozen feel)
+        if !riding && mode == .autoBroadcast {
+            orbitPhase += dt * 0.24
+            let angle = 0.42 + sin(orbitPhase) * 0.45
+            let radius = 6.4
+            let cx = bikeX + sin(angle) * radius
+            let cz = -3.8 + cos(angle) * radius
+            let cy = bikeY + 1.65
+            cameraNode.position = SCNVector3(SCNFloat(cx), SCNFloat(cy), SCNFloat(cz))
+            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.85), SCNFloat(-4.2)))
+            return
+        }
+
+        let effectiveMode: VirtualCameraMode
+        if mode == .autoBroadcast {
+            let sequence: [(mode: VirtualCameraMode, duration: Double)] = [
+                (.motoChase, 9.0),
+                (.helicopter, 6.0),
+                (.lowWheel, 5.0),
+                (.frontQuarter, 5.0),
+                (.roadside, 5.0)
+            ]
+            broadcastShotElapsed += dt
+            let currentDur = sequence[broadcastShotIndex % sequence.count].duration
+            if broadcastShotElapsed >= currentDur {
+                broadcastShotElapsed = 0
+                broadcastShotIndex = (broadcastShotIndex + 1) % sequence.count
+                if sequence[broadcastShotIndex].mode == .roadside {
+                    roadsideZOffset = -30.0
+                }
+            }
+            effectiveMode = sequence[broadcastShotIndex].mode
+        } else {
+            effectiveMode = mode
+        }
+
+        switch effectiveMode {
+        case .motoChase, .autoBroadcast:
+            let camHeight = bikeY + 1.55 - riderPitch * 0.45
+            let camPitch = -0.24 + riderPitch * 0.18
+            cameraNode.position = SCNVector3(SCNFloat(bikeX), SCNFloat(camHeight), SCNFloat(3.8))
+            cameraNode.eulerAngles = SCNVector3(SCNFloat(camPitch), SCNFloat(0), SCNFloat(0))
+
+        case .helicopter:
+            let camPos = SCNVector3(SCNFloat(bikeX + 6.5), SCNFloat(bikeY + 9.2), SCNFloat(7.5))
+            cameraNode.position = camPos
+            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 1.0), SCNFloat(-14.0)))
+
+        case .lowWheel:
+            let camPos = SCNVector3(SCNFloat(bikeX - 1.55), SCNFloat(bikeY + 0.62), SCNFloat(-1.1))
+            cameraNode.position = camPos
+            cameraNode.look(at: SCNVector3(SCNFloat(bikeX + 0.15), SCNFloat(bikeY + 0.95), SCNFloat(-8.5)))
+
+        case .frontQuarter:
+            let camPos = SCNVector3(SCNFloat(bikeX + 2.3), SCNFloat(bikeY + 1.45), SCNFloat(-8.2))
+            cameraNode.position = camPos
+            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.92), SCNFloat(-3.8)))
+
+        case .roadside:
+            if riding {
+                roadsideZOffset += max(4.0, smoothedSpeed) * dt
+                if roadsideZOffset > 7.5 {
+                    roadsideZOffset = -32.0
+                }
+            } else {
+                roadsideZOffset = -10.0
+            }
+            let camPos = SCNVector3(SCNFloat(bikeX + 4.4), SCNFloat(bikeY + 1.35), SCNFloat(roadsideZOffset))
+            cameraNode.position = camPos
+            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.95), SCNFloat(-3.8)))
+        }
+    }
+
+    // MARK: - AI Pacer & Companion Cyclists
+
+    private func buildPacerBots() {
+        let specs: [(jersey: PlatformColor, frame: PlatformColor, ftpFrac: Double, oncoming: Bool, offsetDist: Double, laneX: Double)] = [
+            // Endurance Pacer (emerald)
+            (PlatformColor(red: 0.12, green: 0.78, blue: 0.46, alpha: 1), PlatformColor(white: 0.92, alpha: 1), 0.72, false, 14.0, 1.35),
+            // Tempo Pacer (amber)
+            (PlatformColor(red: 1.0, green: 0.62, blue: 0.12, alpha: 1), PlatformColor(red: 0.14, green: 0.18, blue: 0.28, alpha: 1), 0.86, false, -8.0, -1.35),
+            // Threshold Attacker (magenta/crimson)
+            (PlatformColor(red: 0.92, green: 0.22, blue: 0.52, alpha: 1), PlatformColor(red: 0.96, green: 0.84, blue: 0.22, alpha: 1), 1.02, false, 28.0, 0.95),
+            // Oncoming cyclist in left lane (sky blue)
+            (PlatformColor(red: 0.16, green: 0.68, blue: 0.98, alpha: 1), PlatformColor(white: 0.85, alpha: 1), 0.80, true, 95.0, -2.15)
+        ]
+
+        for (idx, spec) in specs.enumerated() {
+            let bot = makePacerBot(
+                jerseyColor: spec.jersey,
+                frameColor: spec.frame,
+                ftpFraction: spec.ftpFrac,
+                isOncoming: spec.oncoming,
+                initialDistance: spec.offsetDist,
+                lateralOffset: spec.laneX,
+                initialPhase: Double(idx) * 1.4
+            )
+            scene.rootNode.addChildNode(bot.root)
+            pacerBots.append(bot)
+        }
+    }
+
+    private func makePacerBot(
+        jerseyColor: PlatformColor,
+        frameColor: PlatformColor,
+        ftpFraction: Double,
+        isOncoming: Bool,
+        initialDistance: Double,
+        lateralOffset: Double,
+        initialPhase: Double
+    ) -> PacerBot {
+        let root = SCNNode()
+        let tireMat = SCNMaterial()
+        tireMat.diffuse.contents = PlatformColor(white: 0.12, alpha: 1)
+        let frameMat = SCNMaterial()
+        frameMat.diffuse.contents = frameColor
+        let jerseyMat = SCNMaterial()
+        jerseyMat.diffuse.contents = jerseyColor
+        let bibMat = SCNMaterial()
+        bibMat.diffuse.contents = PlatformColor(red: 0.10, green: 0.13, blue: 0.20, alpha: 1)
+
+        func makeWheel() -> SCNNode {
+            let w = SCNNode()
+            let rim = SCNTorus(ringRadius: 0.33, pipeRadius: 0.038)
+            rim.materials = [tireMat]
+            let rn = SCNNode(geometry: rim)
+            rn.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(Float.pi / 2))
+            w.addChildNode(rn)
+            return w
+        }
+
+        let rearWheel = makeWheel()
+        rearWheel.position = SCNVector3(SCNFloat(0), SCNFloat(0.34), SCNFloat(0.54))
+        root.addChildNode(rearWheel)
+
+        let frontWheel = makeWheel()
+        frontWheel.position = SCNVector3(SCNFloat(0), SCNFloat(0.34), SCNFloat(-0.54))
+        root.addChildNode(frontWheel)
+
+        let frameBar = SCNCylinder(radius: 0.024, height: 0.86)
+        frameBar.materials = [frameMat]
+        let fn = SCNNode(geometry: frameBar)
+        fn.eulerAngles = SCNVector3(SCNFloat(Float.pi / 2), SCNFloat(0), SCNFloat(0))
+        fn.position = SCNVector3(SCNFloat(0), SCNFloat(0.74), SCNFloat(0))
+        root.addChildNode(fn)
+
+        let upperBody = SCNNode()
+        upperBody.position = SCNVector3(SCNFloat(0), SCNFloat(0.92), SCNFloat(0.22))
+        upperBody.eulerAngles = SCNVector3(SCNFloat(-0.52), SCNFloat(0), SCNFloat(0))
+        root.addChildNode(upperBody)
+
+        let torso = SCNCapsule(capRadius: 0.18, height: 0.70)
+        torso.materials = [jerseyMat]
+        let tn = SCNNode(geometry: torso)
+        tn.position = SCNVector3(SCNFloat(0), SCNFloat(0.32), SCNFloat(0))
+        upperBody.addChildNode(tn)
+
+        let helmet = SCNSphere(radius: 0.14)
+        helmet.firstMaterial?.diffuse.contents = PlatformColor.white
+        let hn = SCNNode(geometry: helmet)
+        hn.position = SCNVector3(SCNFloat(0), SCNFloat(0.74), SCNFloat(-0.04))
+        upperBody.addChildNode(hn)
+
+        let leftLeg = SCNNode()
+        leftLeg.position = SCNVector3(SCNFloat(-0.12), SCNFloat(0.86), SCNFloat(0.18))
+        let rightLeg = SCNNode()
+        rightLeg.position = SCNVector3(SCNFloat(0.12), SCNFloat(0.86), SCNFloat(0.18))
+        for leg in [leftLeg, rightLeg] {
+            let capsule = SCNCapsule(capRadius: 0.065, height: 0.62)
+            capsule.materials = [bibMat]
+            let ln = SCNNode(geometry: capsule)
+            ln.position = SCNVector3(SCNFloat(0), SCNFloat(-0.30), SCNFloat(0))
+            leg.addChildNode(ln)
+            root.addChildNode(leg)
+        }
+
+        return PacerBot(
+            root: root,
+            frontWheel: frontWheel,
+            rearWheel: rearWheel,
+            leftLeg: leftLeg,
+            rightLeg: rightLeg,
+            upperBody: upperBody,
+            ftpFraction: ftpFraction,
+            isOncoming: isOncoming,
+            distanceMeters: initialDistance,
+            lateralOffset: lateralOffset,
+            initialPhase: initialPhase
+        )
+    }
+
+    private func updatePacerBots(
+        route: RouteCourse,
+        baseDistance: Double,
+        dt: Double,
+        riding: Bool,
+        ftpWatts: Int,
+        showPacers: Bool,
+        sampleRoadPose: (Double) -> (x: Double, y: Double, z: Double, pitch: Double, yaw: Double)
+    ) {
+        if !pacersSeeded {
+            pacersSeeded = true
+            let offsets = [14.0, -7.0, 26.0, 110.0]
+            for (idx, bot) in pacerBots.enumerated() where idx < offsets.count {
+                bot.distanceMeters = max(0, baseDistance + offsets[idx])
+            }
+        }
+
+        for bot in pacerBots {
+            guard showPacers else {
+                bot.root.isHidden = true
+                continue
+            }
+
+            let botPoint = route.point(atDistance: max(0, bot.distanceMeters))
+            if bot.isOncoming {
+                if riding {
+                    let oncomingSpeed = VirtualShiftingEngine.solveRoadSpeedMPS(
+                        powerWatts: Double(ftpWatts) * bot.ftpFraction,
+                        gradePercent: -botPoint.gradePercent,
+                        totalMassKg: 78.0
+                    )
+                    bot.speedMPS = oncomingSpeed
+                    bot.distanceMeters -= oncomingSpeed * dt
+                }
+                if bot.distanceMeters < baseDistance - 18.0 || bot.distanceMeters > baseDistance + 220.0 {
+                    bot.distanceMeters = baseDistance + 175.0
+                }
+            } else {
+                let gap = bot.distanceMeters - baseDistance
+                // Companion wait/chase pacing: eases up when > 34m ahead, bridges smoothly when > 24m behind
+                var powerScale = 1.0
+                if !riding {
+                    powerScale = 0.0
+                } else if gap > 34.0 {
+                    powerScale = 0.58
+                } else if gap < -24.0 {
+                    powerScale = 1.28
+                }
+                let targetWatts = Double(ftpWatts) * bot.ftpFraction * powerScale
+                let targetSpeed = VirtualShiftingEngine.solveRoadSpeedMPS(
+                    powerWatts: targetWatts,
+                    gradePercent: botPoint.gradePercent,
+                    totalMassKg: 76.0
+                )
+                bot.speedMPS += (targetSpeed - bot.speedMPS) * min(1.0, dt * 2.5)
+                bot.distanceMeters += bot.speedMPS * dt
+                if abs(bot.distanceMeters - baseDistance) > 120.0 {
+                    bot.distanceMeters = baseDistance + (gap > 0 ? 45.0 : -18.0)
+                }
+            }
+
+            let relAhead = (bot.distanceMeters - baseDistance) + 5.8
+            if relAhead < -6.0 || relAhead > 210.0 {
+                bot.root.isHidden = true
+                continue
+            }
+            bot.root.isHidden = false
+
+            let pose = sampleRoadPose(relAhead)
+            bot.root.position = SCNVector3(
+                SCNFloat(pose.x + bot.lateralOffset),
+                SCNFloat(pose.y + 0.05),
+                SCNFloat(pose.z)
+            )
+            let yaw = bot.isOncoming ? (pose.yaw + .pi) : pose.yaw
+            let pitch = bot.isOncoming ? -pose.pitch : pose.pitch
+            bot.root.eulerAngles = SCNVector3(SCNFloat(pitch), SCNFloat(yaw), SCNFloat(0))
+
+            // Animate pacer wheels & legs
+            bot.wheelAngle -= (bot.speedMPS * dt) / 0.33
+            bot.frontWheel.eulerAngles.x = SCNFloat(bot.wheelAngle)
+            bot.rearWheel.eulerAngles.x = SCNFloat(bot.wheelAngle)
+            let pacerCadence = bot.speedMPS > 0.5 ? 82.0 : 0.0
+            bot.crankAngle += (pacerCadence / 60.0) * 2.0 * .pi * dt
+            bot.leftLeg.eulerAngles.x = SCNFloat(-0.22 + sin(bot.crankAngle) * 0.42)
+            bot.rightLeg.eulerAngles.x = SCNFloat(-0.22 + sin(bot.crankAngle + .pi) * 0.42)
+        }
+    }
+
+    // MARK: - Dynamic Cyclist Animation (Seated, Standing Climb/Sprint, Aero Tuck)
+
+    private func animateCyclist(
+        dt: Double,
+        speed: Double,
+        cadence: Double,
+        grade: Double,
+        powerRatio: Double,
+        riding: Bool,
+        zoneHex: String
+    ) {
         let wheelRadius = 0.34
         wheelAngle -= (speed * dt) / wheelRadius
         frontWheelNode.eulerAngles.x = SCNFloat(wheelAngle)
         rearWheelNode.eulerAngles.x = SCNFloat(wheelAngle)
 
-        // Smooth cadence-driven articulated pedaling legs
         let radPerSec = (cadence / 60.0) * 2.0 * .pi
         crankAngle += radPerSec * dt
 
+        // Blend smoothly between seated, standing out of saddle, and aero descent tuck
+        let shouldStand = riding && (powerRatio >= 1.12 || (grade >= 5.5 && cadence >= 25 && cadence <= 78))
+        let shouldAero = riding && !shouldStand && grade <= -2.5 && speed >= 9.5
+        standFactor += ((shouldStand ? 1.0 : 0.0) - standFactor) * min(1.0, dt * 3.5)
+        aeroFactor += ((shouldAero ? 1.0 : 0.0) - aeroFactor) * min(1.0, dt * 3.0)
+
         let leftPhase = crankAngle
         let rightPhase = crankAngle + .pi
-        leftThighPivot.eulerAngles.x = SCNFloat(-0.42 + sin(leftPhase) * 0.38)
-        rightThighPivot.eulerAngles.x = SCNFloat(-0.42 + sin(rightPhase) * 0.38)
-        leftCalfPivot.eulerAngles.x = SCNFloat(0.55 - cos(leftPhase) * 0.42)
-        rightCalfPivot.eulerAngles.x = SCNFloat(0.55 - cos(rightPhase) * 0.42)
+        let legExtendBias = standFactor * 0.16
+        leftThighPivot.eulerAngles.x = SCNFloat(-0.42 + legExtendBias + sin(leftPhase) * 0.38)
+        rightThighPivot.eulerAngles.x = SCNFloat(-0.42 + legExtendBias + sin(rightPhase) * 0.38)
+        leftCalfPivot.eulerAngles.x = SCNFloat(0.55 - legExtendBias * 0.8 - cos(leftPhase) * 0.42)
+        rightCalfPivot.eulerAngles.x = SCNFloat(0.55 - legExtendBias * 0.8 - cos(rightPhase) * 0.42)
 
-        // Pitch bike visibly nose-up on climbs, nose-down on descents
+        // Pitch bike on slopes + pronounced side-to-side rocking when standing out of the saddle
         let bikePitch = atan(max(-0.18, min(0.32, grade / 100.0 * 3.0)))
-        // Subtle climbing sway when pushing uphill (>= 3.5% grade)
         let climbIntensity = max(0.0, min(1.0, (grade - 2.5) / 5.0))
-        let swayRoll = sin(crankAngle) * 0.09 * climbIntensity
+        let swayRoll = sin(crankAngle) * (0.06 * climbIntensity + 0.14 * standFactor)
+        bikeRoot.eulerAngles = SCNVector3(SCNFloat(bikePitch), SCNFloat(0), SCNFloat(swayRoll))
 
-        bikeRoot.eulerAngles = SCNVector3(SCNFloat(bikePitch), 0, SCNFloat(swayRoll))
-        riderUpperBody.eulerAngles.x = SCNFloat(-0.48 - climbIntensity * 0.14)
+        // Adjust rider torso height & forward lean for standing vs aero tuck vs idle
+        let torsoY = 0.96 + standFactor * 0.15 - aeroFactor * 0.06
+        let torsoZ = 0.24 - standFactor * 0.12 - aeroFactor * 0.05
+        let torsoLean: Double
+        if !riding {
+            torsoLean = -0.26
+        } else {
+            torsoLean = -0.48 - climbIntensity * 0.10 - aeroFactor * 0.34 + standFactor * 0.06
+        }
+        riderUpperBody.position = SCNVector3(SCNFloat(0), SCNFloat(torsoY), SCNFloat(torsoZ))
+        riderUpperBody.eulerAngles = SCNVector3(SCNFloat(torsoLean), SCNFloat(0), SCNFloat(-swayRoll * 0.35))
 
         // Update rear power-zone tail light
         let zoneColor = colorFromHex(zoneHex)
@@ -646,8 +1180,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         roadMat.diffuse.contents = PlatformColor(white: 0.16, alpha: 1)
         roadMat.roughness.contents = 0.85
 
-        let edgeMat = SCNMaterial()
-        edgeMat.diffuse.contents = PlatformColor(white: 0.90, alpha: 0.92)
+        edgeLineMaterial.diffuse.contents = PlatformColor(white: 0.90, alpha: 0.92)
 
         let dashMat = SCNMaterial()
         dashMat.diffuse.contents = PlatformColor(red: 1.0, green: 0.82, blue: 0.15, alpha: 1.0)
@@ -655,68 +1188,92 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let postMat = SCNMaterial()
         postMat.diffuse.contents = PlatformColor(white: 0.88, alpha: 1)
 
-        for _ in 0..<segmentCount {
+        let poleMat = SCNMaterial()
+        poleMat.diffuse.contents = PlatformColor(white: 0.28, alpha: 1)
+
+        lampBulbMaterial.diffuse.contents = PlatformColor(red: 1.0, green: 0.86, blue: 0.56, alpha: 1)
+        lampBulbMaterial.emission.contents = PlatformColor(red: 1.0, green: 0.78, blue: 0.42, alpha: 1)
+
+        for idx in 0..<segmentCount {
             let root = SCNNode()
 
-            // Asphalt road slab (slightly overlapping length so curves have zero seams)
             let deckGeo = SCNBox(width: 7.8, height: 0.14, length: CGFloat(roadSegmentLength + 0.45), chamferRadius: 0)
             deckGeo.materials = [roadMat]
             let deck = SCNNode(geometry: deckGeo)
-            deck.position = SCNVector3(0, -0.07, -SCNFloat(roadSegmentLength / 2.0))
+            deck.position = SCNVector3(SCNFloat(0), SCNFloat(-0.07), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(deck)
 
-            // Crisp shoulder lines
-            for side: SCNFloat in [-3.55, 3.55] {
+            for side: Double in [-3.55, 3.55] {
                 let lineGeo = SCNBox(width: 0.14, height: 0.02, length: CGFloat(roadSegmentLength + 0.35), chamferRadius: 0)
-                lineGeo.materials = [edgeMat]
+                lineGeo.materials = [edgeLineMaterial]
                 let line = SCNNode(geometry: lineGeo)
-                line.position = SCNVector3(side, 0.01, -SCNFloat(roadSegmentLength / 2.0))
+                line.position = SCNVector3(SCNFloat(side), SCNFloat(0.01), SCNFloat(-roadSegmentLength / 2.0))
                 root.addChildNode(line)
             }
 
-            // Center dashed stripe
             let dashGeo = SCNBox(width: 0.15, height: 0.025, length: 3.2, chamferRadius: 0)
             dashGeo.materials = [dashMat]
             let dash = SCNNode(geometry: dashGeo)
-            dash.position = SCNVector3(0, 0.012, -SCNFloat(roadSegmentLength / 2.0))
+            dash.position = SCNVector3(SCNFloat(0), SCNFloat(0.012), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(dash)
 
-            // Painted road climb chevron (two angled bars forming a bold forward-pointing ^ uphill arrow)
             let chevMat = SCNMaterial()
             let chevGeo = SCNBox(width: 0.36, height: 0.035, length: 2.15, chamferRadius: 0.02)
             chevGeo.materials = [chevMat]
             let chevL = SCNNode(geometry: chevGeo)
-            chevL.position = SCNVector3(-0.74, 0.025, -SCNFloat(roadSegmentLength / 2.0))
-            chevL.eulerAngles = SCNVector3(0, -0.72, 0)
+            chevL.position = SCNVector3(SCNFloat(-0.74), SCNFloat(0.025), SCNFloat(-roadSegmentLength / 2.0))
+            chevL.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(-0.72), SCNFloat(0))
             chevL.isHidden = true
             root.addChildNode(chevL)
 
             let chevR = SCNNode(geometry: chevGeo)
-            chevR.position = SCNVector3(0.74, 0.025, -SCNFloat(roadSegmentLength / 2.0))
-            chevR.eulerAngles = SCNVector3(0, 0.72, 0)
+            chevR.position = SCNVector3(SCNFloat(0.74), SCNFloat(0.025), SCNFloat(-roadSegmentLength / 2.0))
+            chevR.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0.72), SCNFloat(0))
             chevR.isHidden = true
             root.addChildNode(chevR)
 
-            // Flanking 3D grass/terrain shoulders flush with asphalt so trees stay solidly rooted
             let bankGeo = SCNBox(width: 55.0, height: 0.4, length: CGFloat(roadSegmentLength + 0.8), chamferRadius: 0)
             let leftBank = SCNNode(geometry: bankGeo)
-            leftBank.position = SCNVector3(-31.2, -0.26, -SCNFloat(roadSegmentLength / 2.0))
+            leftBank.position = SCNVector3(SCNFloat(-31.2), SCNFloat(-0.26), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(leftBank)
 
             let rightBank = SCNNode(geometry: bankGeo)
-            rightBank.position = SCNVector3(31.2, -0.26, -SCNFloat(roadSegmentLength / 2.0))
+            rightBank.position = SCNVector3(SCNFloat(31.2), SCNFloat(-0.26), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(rightBank)
 
-            // Roadside speed/marker posts
             let postGeo = SCNCylinder(radius: 0.07, height: 1.05)
             postGeo.materials = [postMat]
             let leftPost = SCNNode(geometry: postGeo)
-            leftPost.position = SCNVector3(-4.4, 0.50, -SCNFloat(roadSegmentLength / 2.0))
+            leftPost.position = SCNVector3(SCNFloat(-4.4), SCNFloat(0.50), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(leftPost)
 
             let rightPost = SCNNode(geometry: postGeo)
-            rightPost.position = SCNVector3(4.4, 0.50, -SCNFloat(roadSegmentLength / 2.0))
+            rightPost.position = SCNVector3(SCNFloat(4.4), SCNFloat(0.50), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(rightPost)
+
+            // Roadside overhanging streetlamp (alternating sides, shown in Sunset/Night/Power Glow modes)
+            let lampRoot = SCNNode()
+            let lampSide: Double = (idx % 2 == 0) ? -4.7 : 4.7
+            let armDir: Double = (lampSide < 0) ? 1.0 : -1.0
+            let poleGeo = SCNCylinder(radius: 0.09, height: 6.0)
+            poleGeo.materials = [poleMat]
+            let poleNode = SCNNode(geometry: poleGeo)
+            poleNode.position = SCNVector3(SCNFloat(lampSide), SCNFloat(3.0), SCNFloat(-roadSegmentLength / 2.0))
+            lampRoot.addChildNode(poleNode)
+
+            let armGeo = SCNBox(width: 1.7, height: 0.09, length: 0.09, chamferRadius: 0.02)
+            armGeo.materials = [poleMat]
+            let armNode = SCNNode(geometry: armGeo)
+            armNode.position = SCNVector3(SCNFloat(lampSide + armDir * 0.8), SCNFloat(5.95), SCNFloat(-roadSegmentLength / 2.0))
+            lampRoot.addChildNode(armNode)
+
+            let bulbGeo = SCNSphere(radius: 0.22)
+            bulbGeo.materials = [lampBulbMaterial]
+            let bulbNode = SCNNode(geometry: bulbGeo)
+            bulbNode.position = SCNVector3(SCNFloat(lampSide + armDir * 1.55), SCNFloat(5.82), SCNFloat(-roadSegmentLength / 2.0))
+            lampRoot.addChildNode(bulbNode)
+            lampRoot.isHidden = true
+            root.addChildNode(lampRoot)
 
             scene.rootNode.addChildNode(root)
             segments.append(
@@ -729,14 +1286,15 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                     leftBank: leftBank,
                     rightBank: rightBank,
                     leftPost: leftPost,
-                    rightPost: rightPost
+                    rightPost: rightPost,
+                    streetLamp: lampRoot
                 )
             )
         }
     }
 
     private func buildMountainSkyline() {
-        let positions: [(x: Float, z: Float, r: CGFloat, h: CGFloat)] = [
+        let positions: [(x: Double, z: Double, r: CGFloat, h: CGFloat)] = [
             (-120, -290, 68, 72),
             (-48, -320, 82, 95),
             (32, -310, 74, 86),
@@ -747,7 +1305,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         for p in positions {
             let cone = SCNCone(topRadius: 3.5, bottomRadius: p.r, height: p.h)
             let node = SCNNode(geometry: cone)
-            node.position = SCNVector3(p.x, -12, p.z)
+            node.position = SCNVector3(SCNFloat(p.x), SCNFloat(-12), SCNFloat(p.z))
             scene.rootNode.addChildNode(node)
             mountainNodes.append(node)
         }
@@ -762,14 +1320,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 let puff = SCNSphere(radius: CGFloat(5.0 + Double((i + j) % 3) * 2.2))
                 puff.materials = [cloudMat]
                 let n = SCNNode(geometry: puff)
-                n.position = SCNVector3(Float(j * 6 - 6), Float((j % 2) * 2), 0)
-                n.scale = SCNVector3(1.5, 0.55, 0.85)
+                n.position = SCNVector3(SCNFloat(j * 6 - 6), SCNFloat((j % 2) * 2), SCNFloat(0))
+                n.scale = SCNVector3(SCNFloat(1.5), SCNFloat(0.55), SCNFloat(0.85))
                 cluster.addChildNode(n)
             }
             cluster.position = SCNVector3(
-                Float(-110 + i * 34),
-                Float(36 + (i % 3) * 11),
-                Float(-140 - (i % 4) * 35)
+                SCNFloat(-110 + i * 34),
+                SCNFloat(36 + (i % 3) * 11),
+                SCNFloat(-140 - (i % 4) * 35)
             )
             scene.rootNode.addChildNode(cluster)
             cloudNodes.append(cluster)
@@ -800,65 +1358,61 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         switch theme {
         case .desertCanyon:
             if index % 3 == 0 {
-                // Sandstone mesa rock
                 let h = CGFloat(3.5 + Double(index % 4) * 1.4)
                 let rock = SCNCylinder(radius: CGFloat(1.8 + Double(index % 3) * 0.7), height: h)
                 rock.firstMaterial?.diffuse.contents = PlatformColor(red: 0.74, green: 0.36, blue: 0.22, alpha: 1)
                 let n = SCNNode(geometry: rock)
-                n.position = SCNVector3(0, Float(h / 2.0), 0)
+                n.position = SCNVector3(SCNFloat(0), SCNFloat(h / 2.0), SCNFloat(0))
                 root.addChildNode(n)
             } else {
-                // Stylized Saguaro cactus
                 let stem = SCNCapsule(capRadius: 0.26, height: 3.4)
                 stem.firstMaterial?.diffuse.contents = PlatformColor(red: 0.20, green: 0.54, blue: 0.26, alpha: 1)
                 let n = SCNNode(geometry: stem)
-                n.position = SCNVector3(0, 1.7, 0)
+                n.position = SCNVector3(SCNFloat(0), SCNFloat(1.7), SCNFloat(0))
                 root.addChildNode(n)
                 let arm = SCNCapsule(capRadius: 0.18, height: 1.3)
                 arm.firstMaterial?.diffuse.contents = stem.firstMaterial?.diffuse.contents
                 let a = SCNNode(geometry: arm)
-                a.position = SCNVector3(0.45, 2.0, 0)
-                a.eulerAngles = SCNVector3(0, 0, -0.45)
+                a.position = SCNVector3(SCNFloat(0.45), SCNFloat(2.0), SCNFloat(0))
+                a.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(-0.45))
                 root.addChildNode(a)
             }
         case .alpineCol:
-            // Two-tier snow-dusted alpine spruce
             let trunk = SCNCylinder(radius: 0.24, height: 2.0)
             trunk.firstMaterial?.diffuse.contents = PlatformColor(red: 0.34, green: 0.23, blue: 0.15, alpha: 1)
             let tNode = SCNNode(geometry: trunk)
-            tNode.position = SCNVector3(0, 1.0, 0)
+            tNode.position = SCNVector3(SCNFloat(0), SCNFloat(1.0), SCNFloat(0))
             root.addChildNode(tNode)
 
             let low = SCNCone(topRadius: 0.25, bottomRadius: 1.9, height: 3.6)
             low.firstMaterial?.diffuse.contents = PlatformColor(red: 0.08, green: 0.34, blue: 0.22, alpha: 1)
             let lNode = SCNNode(geometry: low)
-            lNode.position = SCNVector3(0, 3.2, 0)
+            lNode.position = SCNVector3(SCNFloat(0), SCNFloat(3.2), SCNFloat(0))
             root.addChildNode(lNode)
 
             let top = SCNCone(topRadius: 0.05, bottomRadius: 1.35, height: 2.8)
             top.firstMaterial?.diffuse.contents = PlatformColor(red: 0.12, green: 0.44, blue: 0.28, alpha: 1)
             let topNode = SCNNode(geometry: top)
-            topNode.position = SCNVector3(0, 5.2, 0)
+            topNode.position = SCNVector3(SCNFloat(0), SCNFloat(5.2), SCNFloat(0))
             root.addChildNode(topNode)
         case .coastalIsland, .sunsetVelodrome:
-            // Lush park/coastal broadleaf & cypress mix
             let trunk = SCNCylinder(radius: 0.24, height: 2.4)
             trunk.firstMaterial?.diffuse.contents = PlatformColor(red: 0.38, green: 0.26, blue: 0.16, alpha: 1)
             let tNode = SCNNode(geometry: trunk)
-            tNode.position = SCNVector3(0, 1.2, 0)
+            tNode.position = SCNVector3(SCNFloat(0), SCNFloat(1.2), SCNFloat(0))
             root.addChildNode(tNode)
 
             if index % 2 == 0 {
                 let canopy = SCNSphere(radius: CGFloat(1.65 + Double(index % 3) * 0.35))
                 canopy.firstMaterial?.diffuse.contents = PlatformColor(red: 0.14, green: 0.52, blue: 0.26, alpha: 1)
                 let cNode = SCNNode(geometry: canopy)
-                cNode.position = SCNVector3(0, 3.5, 0)
+                cNode.position = SCNVector3(SCNFloat(0), SCNFloat(3.5), SCNFloat(0))
                 root.addChildNode(cNode)
             } else {
                 let cone = SCNCone(topRadius: 0.1, bottomRadius: 1.5, height: CGFloat(4.2 + Double(index % 3)))
                 cone.firstMaterial?.diffuse.contents = PlatformColor(red: 0.10, green: 0.42, blue: 0.22, alpha: 1)
                 let cNode = SCNNode(geometry: cone)
-                cNode.position = SCNVector3(0, 3.9, 0)
+                cNode.position = SCNVector3(SCNFloat(0), SCNFloat(3.9), SCNFloat(0))
                 root.addChildNode(cNode)
             }
         }
@@ -871,18 +1425,29 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         gateMaterial.diffuse.contents = glowColor
         gateMaterial.emission.contents = glowColor
 
-        for xPos: Float in [-4.3, 4.3] {
-            let pillar = SCNBox(width: 0.36, height: 5.2, length: 0.36, chamferRadius: 0.08)
+        gateCurtainMaterial.diffuse.contents = glowColor.withAlphaComponent(0.16)
+        gateCurtainMaterial.emission.contents = glowColor.withAlphaComponent(0.22)
+        gateCurtainMaterial.isDoubleSided = true
+
+        for xPos: Double in [-4.3, 4.3] {
+            let pillar = SCNBox(width: 0.40, height: 5.4, length: 0.40, chamferRadius: 0.08)
             pillar.materials = [gateMaterial]
             let n = SCNNode(geometry: pillar)
-            n.position = SCNVector3(xPos, 2.6, 0)
+            n.position = SCNVector3(SCNFloat(xPos), SCNFloat(2.7), SCNFloat(0))
             root.addChildNode(n)
         }
-        let bar = SCNBox(width: 9.0, height: 0.5, length: 0.4, chamferRadius: 0.08)
+        let bar = SCNBox(width: 9.1, height: 0.58, length: 0.44, chamferRadius: 0.10)
         bar.materials = [gateMaterial]
         let bNode = SCNNode(geometry: bar)
-        bNode.position = SCNVector3(0, 5.2, 0)
+        bNode.position = SCNVector3(SCNFloat(0), SCNFloat(5.4), SCNFloat(0))
         root.addChildNode(bNode)
+
+        // Subtle holographic portal curtain so approaching interval gate reads unmistakably
+        let curtain = SCNPlane(width: 8.2, height: 5.0)
+        curtain.materials = [gateCurtainMaterial]
+        let cNode = SCNNode(geometry: curtain)
+        cNode.position = SCNVector3(SCNFloat(0), SCNFloat(2.6), SCNFloat(0))
+        root.addChildNode(cNode)
         return root
     }
 
@@ -905,101 +1470,95 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             let rim = SCNTorus(ringRadius: 0.34, pipeRadius: 0.042)
             rim.materials = [tireMat]
             let rimNode = SCNNode(geometry: rim)
-            rimNode.eulerAngles = SCNVector3(0, 0, Float.pi / 2)
+            rimNode.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(Float.pi / 2))
             wheel.addChildNode(rimNode)
 
-            // Visible spinning spokes so wheel rotation is obvious at 60 FPS
             for s in 0..<4 {
                 let spoke = SCNBox(width: 0.015, height: 0.64, length: 0.015, chamferRadius: 0)
                 spoke.materials = [spokeMat]
                 let sn = SCNNode(geometry: spoke)
-                sn.eulerAngles = SCNVector3(Float(s) * Float.pi / 4.0, 0, 0)
+                sn.eulerAngles = SCNVector3(SCNFloat(Float(s) * Float.pi / 4.0), SCNFloat(0), SCNFloat(0))
                 wheel.addChildNode(sn)
             }
             return wheel
         }
 
         rearWheelNode.addChildNode(makeWheel())
-        rearWheelNode.position = SCNVector3(0, 0.35, 0.56)
+        rearWheelNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.35), SCNFloat(0.56))
         bikeRoot.addChildNode(rearWheelNode)
 
         frontWheelNode.addChildNode(makeWheel())
-        frontWheelNode.position = SCNVector3(0, 0.35, -0.56)
+        frontWheelNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.35), SCNFloat(-0.56))
         bikeRoot.addChildNode(frontWheelNode)
 
-        // Frame tubes + saddle + drop bars
         let topTube = SCNCylinder(radius: 0.026, height: 0.88)
         topTube.materials = [frameMat]
         let ttNode = SCNNode(geometry: topTube)
-        ttNode.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
-        ttNode.position = SCNVector3(0, 0.78, -0.02)
+        ttNode.eulerAngles = SCNVector3(SCNFloat(Float.pi / 2), SCNFloat(0), SCNFloat(0))
+        ttNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.78), SCNFloat(-0.02))
         bikeRoot.addChildNode(ttNode)
 
         let seatTube = SCNCylinder(radius: 0.026, height: 0.64)
         seatTube.materials = [frameMat]
         let stNode = SCNNode(geometry: seatTube)
-        stNode.eulerAngles = SCNVector3(0.24, 0, 0)
-        stNode.position = SCNVector3(0, 0.62, 0.22)
+        stNode.eulerAngles = SCNVector3(SCNFloat(0.24), SCNFloat(0), SCNFloat(0))
+        stNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.62), SCNFloat(0.22))
         bikeRoot.addChildNode(stNode)
 
         let downTube = SCNCylinder(radius: 0.028, height: 0.78)
         downTube.materials = [frameMat]
         let dtNode = SCNNode(geometry: downTube)
-        dtNode.eulerAngles = SCNVector3(-0.72, 0, 0)
-        dtNode.position = SCNVector3(0, 0.56, -0.18)
+        dtNode.eulerAngles = SCNVector3(SCNFloat(-0.72), SCNFloat(0), SCNFloat(0))
+        dtNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.56), SCNFloat(-0.18))
         bikeRoot.addChildNode(dtNode)
 
-        // Drop handlebars
         let bars = SCNCylinder(radius: 0.02, height: 0.46)
         bars.materials = [tireMat]
         let barNode = SCNNode(geometry: bars)
-        barNode.eulerAngles = SCNVector3(0, 0, Float.pi / 2)
-        barNode.position = SCNVector3(0, 0.88, -0.52)
+        barNode.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(Float.pi / 2))
+        barNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.88), SCNFloat(-0.52))
         bikeRoot.addChildNode(barNode)
 
-        // Glowing power-zone rear tail light under saddle
         let tailLight = SCNSphere(radius: 0.055)
         tailLight.materials = [tailLightMaterial]
         let tlNode = SCNNode(geometry: tailLight)
-        tlNode.position = SCNVector3(0, 0.86, 0.40)
+        tlNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.86), SCNFloat(0.40))
         bikeRoot.addChildNode(tlNode)
 
-        // Rider pelvis + upper torso + arms + helmet
-        riderUpperBody.position = SCNVector3(0, 0.96, 0.24)
-        riderUpperBody.eulerAngles = SCNVector3(-0.48, 0, 0)
+        riderUpperBody.position = SCNVector3(SCNFloat(0), SCNFloat(0.96), SCNFloat(0.24))
+        riderUpperBody.eulerAngles = SCNVector3(SCNFloat(-0.48), SCNFloat(0), SCNFloat(0))
         bikeRoot.addChildNode(riderUpperBody)
 
         let torso = SCNCapsule(capRadius: 0.19, height: 0.74)
         torso.materials = [jerseyMat]
         let torsoNode = SCNNode(geometry: torso)
-        torsoNode.position = SCNVector3(0, 0.34, 0)
+        torsoNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.34), SCNFloat(0))
         riderUpperBody.addChildNode(torsoNode)
 
         let helmet = SCNSphere(radius: 0.15)
         helmet.firstMaterial?.diffuse.contents = PlatformColor.white
         let helmetNode = SCNNode(geometry: helmet)
-        helmetNode.scale = SCNVector3(0.95, 0.88, 1.2)
-        helmetNode.position = SCNVector3(0, 0.78, -0.05)
+        helmetNode.scale = SCNVector3(SCNFloat(0.95), SCNFloat(0.88), SCNFloat(1.2))
+        helmetNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.78), SCNFloat(-0.05))
         riderUpperBody.addChildNode(helmetNode)
 
-        // Left & Right articulated pedaling legs
-        func attachLeg(sideX: Float, thighPivot: SCNNode, calfPivot: SCNNode) {
-            thighPivot.position = SCNVector3(sideX, 0.90, 0.20)
+        func attachLeg(sideX: Double, thighPivot: SCNNode, calfPivot: SCNNode) {
+            thighPivot.position = SCNVector3(SCNFloat(sideX), SCNFloat(0.90), SCNFloat(0.20))
             bikeRoot.addChildNode(thighPivot)
 
             let thigh = SCNCapsule(capRadius: 0.075, height: 0.42)
             thigh.materials = [bibMat]
             let thighNode = SCNNode(geometry: thigh)
-            thighNode.position = SCNVector3(0, -0.18, 0)
+            thighNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.18), SCNFloat(0))
             thighPivot.addChildNode(thighNode)
 
-            calfPivot.position = SCNVector3(0, -0.36, 0)
+            calfPivot.position = SCNVector3(SCNFloat(0), SCNFloat(-0.36), SCNFloat(0))
             thighPivot.addChildNode(calfPivot)
 
             let calf = SCNCapsule(capRadius: 0.055, height: 0.38)
             calf.materials = [skinMat]
             let calfNode = SCNNode(geometry: calf)
-            calfNode.position = SCNVector3(0, -0.17, 0)
+            calfNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.17), SCNFloat(0))
             calfPivot.addChildNode(calfNode)
         }
 
@@ -1007,29 +1566,73 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         attachLeg(sideX: 0.13, thighPivot: rightThighPivot, calfPivot: rightCalfPivot)
     }
 
-    private func applyTheme(_ theme: VirtualWorldTheme) {
+    private func applyAtmosphere(theme: VirtualWorldTheme, lighting: VirtualLightingMode, zoneHex: String) {
         currentTheme = theme
-        let skyColor: PlatformColor
+        currentLighting = lighting
+
+        let baseSky: PlatformColor
         let bankColor: PlatformColor
         let mountainColor: PlatformColor
 
         switch theme {
         case .coastalIsland:
-            skyColor = PlatformColor(red: 0.24, green: 0.58, blue: 0.90, alpha: 1)
+            baseSky = PlatformColor(red: 0.24, green: 0.58, blue: 0.90, alpha: 1)
             bankColor = PlatformColor(red: 0.18, green: 0.48, blue: 0.24, alpha: 1)
             mountainColor = PlatformColor(red: 0.20, green: 0.36, blue: 0.50, alpha: 1)
         case .alpineCol:
-            skyColor = PlatformColor(red: 0.16, green: 0.34, blue: 0.62, alpha: 1)
+            baseSky = PlatformColor(red: 0.16, green: 0.34, blue: 0.62, alpha: 1)
             bankColor = PlatformColor(red: 0.24, green: 0.36, blue: 0.28, alpha: 1)
             mountainColor = PlatformColor(red: 0.68, green: 0.74, blue: 0.82, alpha: 1)
         case .desertCanyon:
-            skyColor = PlatformColor(red: 0.86, green: 0.48, blue: 0.26, alpha: 1)
+            baseSky = PlatformColor(red: 0.86, green: 0.48, blue: 0.26, alpha: 1)
             bankColor = PlatformColor(red: 0.66, green: 0.35, blue: 0.20, alpha: 1)
             mountainColor = PlatformColor(red: 0.54, green: 0.25, blue: 0.18, alpha: 1)
         case .sunsetVelodrome:
-            skyColor = PlatformColor(red: 0.18, green: 0.14, blue: 0.34, alpha: 1)
+            baseSky = PlatformColor(red: 0.18, green: 0.14, blue: 0.34, alpha: 1)
             bankColor = PlatformColor(red: 0.20, green: 0.18, blue: 0.28, alpha: 1)
             mountainColor = PlatformColor(red: 0.26, green: 0.18, blue: 0.38, alpha: 1)
+        }
+
+        let skyColor: PlatformColor
+        switch lighting {
+        case .daylight:
+            skyColor = baseSky
+            sunNode.light?.intensity = 1350
+            sunNode.light?.color = PlatformColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
+            sunNode.eulerAngles = SCNVector3(SCNFloat(-0.68), SCNFloat(0.48), SCNFloat(0))
+            ambientNode.light?.intensity = 520
+            ambientNode.light?.color = PlatformColor(red: 0.72, green: 0.84, blue: 1.0, alpha: 1)
+            edgeLineMaterial.emission.contents = PlatformColor.black
+        case .goldenHour:
+            skyColor = PlatformColor(red: 0.76, green: 0.38, blue: 0.28, alpha: 1)
+            sunNode.light?.intensity = 1250
+            sunNode.light?.color = PlatformColor(red: 1.0, green: 0.68, blue: 0.36, alpha: 1)
+            sunNode.eulerAngles = SCNVector3(SCNFloat(-0.26), SCNFloat(0.72), SCNFloat(0))
+            ambientNode.light?.intensity = 420
+            ambientNode.light?.color = PlatformColor(red: 0.95, green: 0.62, blue: 0.50, alpha: 1)
+            edgeLineMaterial.emission.contents = PlatformColor.black
+            lampBulbMaterial.diffuse.contents = PlatformColor(red: 1.0, green: 0.86, blue: 0.56, alpha: 1)
+            lampBulbMaterial.emission.contents = PlatformColor(red: 1.0, green: 0.78, blue: 0.42, alpha: 1)
+        case .eveningLights:
+            skyColor = PlatformColor(red: 0.05, green: 0.08, blue: 0.18, alpha: 1)
+            sunNode.light?.intensity = 420
+            sunNode.light?.color = PlatformColor(red: 0.55, green: 0.68, blue: 1.0, alpha: 1)
+            sunNode.eulerAngles = SCNVector3(SCNFloat(-0.55), SCNFloat(0.35), SCNFloat(0))
+            ambientNode.light?.intensity = 280
+            ambientNode.light?.color = PlatformColor(red: 0.24, green: 0.32, blue: 0.58, alpha: 1)
+            edgeLineMaterial.emission.contents = PlatformColor(white: 0.30, alpha: 1)
+            lampBulbMaterial.diffuse.contents = PlatformColor(red: 1.0, green: 0.88, blue: 0.58, alpha: 1)
+            lampBulbMaterial.emission.contents = PlatformColor(red: 1.0, green: 0.80, blue: 0.42, alpha: 1)
+        case .powerGlow:
+            skyColor = PlatformColor(red: 0.05, green: 0.05, blue: 0.14, alpha: 1)
+            sunNode.light?.intensity = 520
+            sunNode.light?.color = PlatformColor(red: 0.66, green: 0.78, blue: 1.0, alpha: 1)
+            ambientNode.light?.intensity = 300
+            ambientNode.light?.color = PlatformColor(red: 0.26, green: 0.28, blue: 0.55, alpha: 1)
+            let zCol = colorFromHex(zoneHex)
+            edgeLineMaterial.emission.contents = zCol
+            lampBulbMaterial.diffuse.contents = zCol
+            lampBulbMaterial.emission.contents = zCol
         }
 
         scene.background.contents = skyColor

@@ -22,6 +22,9 @@ public struct RideCockpitView: View {
     @State private var showRouteLibrarySheet = false
     @State private var quickERGInput: String = "180"
     @State private var liveCameraStyle: LiveWorldCameraStyle = .detailed3D
+    @State private var virtualCameraMode: VirtualCameraMode = .motoChase
+    @State private var virtualLightingMode: VirtualLightingMode = .daylight
+    @State private var isMiniHUD: Bool = false
 
     public init(engine: RideSessionEngine, sensors: SensorManager) {
         self._engine = ObservedObject(wrappedValue: engine)
@@ -50,21 +53,33 @@ public struct RideCockpitView: View {
 
                 if engine.worldMode == .liveMap3D {
                     liveCameraStyleBar
+                } else if engine.worldMode == .virtual3D {
+                    virtualWorldControlBar
                 }
 
                 // Spotify DJ mini bar sits cleanly below top controls, NEVER overlapping the slope chart
-                if engine.isRiding && (store.spotifyService.isConnected || store.spotifyService.playback.hasTrack) {
+                if engine.isRiding && !isMiniHUD && (store.spotifyService.isConnected || store.spotifyService.playback.hasTrack) {
                     SpotifyRideMiniBar(spotify: store.spotifyService) {
                         store.showSpotifySheet = true
                     }
                 }
 
-                // Non-overlapping row: active GPX/coach cue on the left + Upcoming Slope Pill on the right
-                if engine.worldMode != .dataOnly || (engine.isRiding && (engine.activeCoachCue != nil || engine.activeRouteCue != nil)) {
+                // Interrupted Ride Recovery Banner (shown pre-ride if a prior session was interrupted)
+                if !engine.isRiding, let checkpoint = engine.recoverableCheckpoint {
+                    interruptedRideRecoveryBanner(checkpoint)
+                }
+
+                // Non-overlapping row: active GPX/coach/gate cue on the left + Upcoming Slope Pill on the right
+                if engine.worldMode != .dataOnly || (engine.isRiding && (engine.activeCoachCue != nil || engine.activeRouteCue != nil || engine.upcomingIntervalGate != nil)) {
                     HStack(alignment: .top, spacing: 8) {
                         if engine.isRiding {
-                            activeCueBanner
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let gate = engine.upcomingIntervalGate {
+                                    upcomingGateBadge(gate)
+                                }
+                                activeCueBanner
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
                             Spacer(minLength: 0)
                         }
@@ -82,13 +97,17 @@ public struct RideCockpitView: View {
 
                 if engine.isRiding {
                     Spacer(minLength: 8)
-                    liveMetricsGrid
-                    if engine.worldMode == .dataOnly {
-                        expandedChartPanel
+                    if isMiniHUD {
+                        compactMiniHUDStrip
                     } else {
-                        compactChartStrip
+                        liveMetricsGrid
+                        if engine.worldMode == .dataOnly {
+                            expandedChartPanel
+                        } else {
+                            compactChartStrip
+                        }
+                        rideActionControls
                     }
-                    rideActionControls
                 } else if engine.worldMode == .dataOnly {
                     dataHUDPreRideView
                 } else {
@@ -201,8 +220,14 @@ public struct RideCockpitView: View {
                 cadenceRPM: engine.telemetry.cadenceRPM,
                 gradePercent: engine.telemetry.currentGradePercent,
                 distanceMeters: engine.telemetry.distanceMeters,
+                powerWatts: displayedWatts,
+                ftpWatts: store.settings.ftpWatts,
                 powerZoneHex: currentZone.hexColor,
                 showUpcomingGate: engine.activeWorkout != nil,
+                upcomingGate: engine.upcomingIntervalGate,
+                cameraMode: virtualCameraMode,
+                lightingMode: virtualLightingMode,
+                showPacers: store.settings.showVirtualPacers,
                 isRiding: engine.isRiding && !engine.isPaused
             )
             .overlay(
@@ -246,9 +271,26 @@ public struct RideCockpitView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 235)
+            .frame(maxWidth: 210)
 
             Spacer(minLength: 4)
+
+            if engine.isRiding {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        isMiniHUD.toggle()
+                    }
+                } label: {
+                    Image(systemName: isMiniHUD ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(isMiniHUD ? .cyan : .white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isMiniHUD ? "Expand HUD" : "Mini HUD")
+            }
 
             Button {
                 store.showSpotifySheet = true
@@ -292,6 +334,230 @@ public struct RideCockpitView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var virtualWorldControlBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(VirtualCameraMode.allCases) { mode in
+                    let isSelected = (virtualCameraMode == mode)
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            virtualCameraMode = mode
+                        }
+                    } label: {
+                        Label(mode.rawValue, systemImage: mode.icon)
+                            .font(.caption2.weight(.bold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                isSelected ? AnyShapeStyle(Color.cyan.opacity(0.92)) : AnyShapeStyle(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82)),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(isSelected ? .black : .white)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Menu {
+                    ForEach(VirtualLightingMode.allCases) { light in
+                        Button {
+                            virtualLightingMode = light
+                        } label: {
+                            Label(light.rawValue, systemImage: light.icon)
+                        }
+                    }
+                } label: {
+                    Label(virtualLightingMode.rawValue, systemImage: virtualLightingMode.icon)
+                        .font(.caption2.weight(.bold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+                        .foregroundStyle(.yellow)
+                }
+
+                Button {
+                    store.settings.showVirtualPacers.toggle()
+                } label: {
+                    Label("Pacers", systemImage: "person.2.fill")
+                        .font(.caption2.weight(.bold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            store.settings.showVirtualPacers
+                                ? AnyShapeStyle(Color.green.opacity(0.28))
+                                : AnyShapeStyle(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82)),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(store.settings.showVirtualPacers ? .green : .secondary)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.settings.rideAudioCuesEnabled.toggle()
+                } label: {
+                    Image(systemName: store.settings.rideAudioCuesEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+                        .foregroundStyle(store.settings.rideAudioCuesEnabled ? .cyan : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Toggle Ride Audio Cues")
+            }
+        }
+    }
+
+    private func interruptedRideRecoveryBanner(_ cp: RideRecoveryCheckpoint) -> some View {
+        let mins = Int(cp.elapsedSeconds) / 60
+        let secs = Int(cp.elapsedSeconds) % 60
+        let distText = String(format: "%.2f %@", units.formatDistance(meters: cp.distanceMeters), units.distanceSymbol)
+        return HStack(spacing: 10) {
+            Image(systemName: "arrow.counterclockwise.circle.fill")
+                .font(.title3)
+                .foregroundStyle(.yellow)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Resume Interrupted Ride")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                Text("\(cp.workout?.title ?? cp.route.name) • \(String(format: "%d:%02d", mins, secs)) • \(distText)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("Discard") {
+                engine.discardRecoverableCheckpoint()
+            }
+            .font(.caption2.weight(.semibold))
+            .buttonStyle(.bordered)
+            Button("Resume") {
+                engine.resumeFromCheckpoint()
+            }
+            .font(.caption2.bold())
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color(red: 0.08, green: 0.11, blue: 0.18).opacity(0.94), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.yellow.opacity(0.45), lineWidth: 1.2))
+    }
+
+    private func upcomingGateBadge(_ gate: UpcomingIntervalGate) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: gate.isFinishGate ? "flag.checkered" : "door.left.hand.open")
+                .font(.caption.bold())
+                .foregroundStyle(.cyan)
+            Text(gate.isFinishGate ? "FINISH GATE" : "NEXT: \(gate.nextStepName)")
+                .font(.caption.bold())
+                .lineLimit(1)
+            Text("\(max(1, Int(ceil(gate.secondsRemaining))))s")
+                .font(.caption.bold().monospacedDigit())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.cyan.opacity(0.25), in: Capsule())
+                .foregroundStyle(.cyan)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.88), in: Capsule())
+        .overlay(Capsule().stroke(Color.cyan.opacity(0.55), lineWidth: 1.2))
+    }
+
+    private var compactMiniHUDStrip: some View {
+        HStack(spacing: 10) {
+            // Power + Target
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text("\(displayedWatts)")
+                        .font(.system(size: 26, weight: .black, design: .rounded).monospacedDigit())
+                        .foregroundStyle(TriTheme.zoneColor(currentZone))
+                    Text("W")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.secondary)
+                }
+                if let target = engine.telemetry.targetPowerWatts {
+                    Text("TGT \(target)W")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.yellow)
+                } else {
+                    Text("GEAR \(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.cyan)
+                }
+            }
+
+            Divider().frame(height: 28)
+
+            // HR & Cadence
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.red)
+                    Text(engine.telemetry.chestHeartRateBPM.map { "\($0)" } ?? "--")
+                        .font(.caption.bold().monospacedDigit())
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.cyan)
+                    Text("\(Int(engine.telemetry.cadenceRPM.rounded())) rpm")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            // Elapsed time
+            Text(formatRideElapsed(engine.telemetry.elapsedSeconds))
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(.white)
+
+            // Compact Pause / Finish / Expand controls
+            Button {
+                engine.togglePause()
+            } label: {
+                Image(systemName: engine.isPaused ? "play.fill" : "pause.fill")
+                    .font(.caption.bold())
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if let record = engine.finishRide() {
+                    store.pendingSummaryRide = record
+                }
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(.red)
+                    .frame(width: 32, height: 32)
+                    .background(Color.red.opacity(0.18), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.90), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(TriTheme.zoneColor(currentZone).opacity(0.45), lineWidth: 1.2))
+    }
+
+    private func formatRideElapsed(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
     }
 
     private var liveCameraStyleBar: some View {

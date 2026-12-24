@@ -13,6 +13,7 @@ public struct WorkoutLibraryView: View {
     @State private var quickWatts: Int = 180
     @State private var quickMinutes: Int = 45
     @State private var isImportingZWO = false
+    @State private var showWorkoutBuilder = false
     @State private var importError: String?
     @State private var previewingWorkout: StructuredWorkout?
 
@@ -28,19 +29,30 @@ public struct WorkoutLibraryView: View {
 
     public var body: some View {
         List {
-            Section("Upload Custom Workout") {
+            Section("Create or Upload Workout") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Import structured ERG workouts from Zwift (.zwo), TrainingPeaks / Intervals.icu (.erg, .mrc), or JSON.")
+                    Text("Build structured intervals visually or import from Zwift (.zwo), TrainingPeaks / Intervals.icu (.erg, .mrc), or JSON.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button {
-                        isImportingZWO = true
-                    } label: {
-                        Label("Upload Workout File (.zwo, .erg, .mrc)", systemImage: "doc.badge.plus")
-                            .font(.subheadline.bold())
-                            .frame(maxWidth: .infinity)
+                    HStack(spacing: 10) {
+                        Button {
+                            showWorkoutBuilder = true
+                        } label: {
+                            Label("Build Workout", systemImage: "slider.horizontal.3")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            isImportingZWO = true
+                        } label: {
+                            Label("Upload File", systemImage: "doc.badge.plus")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                 }
                 .padding(.vertical, 4)
             }
@@ -76,7 +88,7 @@ public struct WorkoutLibraryView: View {
             }
 
             if !importedWorkouts.isEmpty {
-                Section("My Uploaded Workouts") {
+                Section("My Custom & Uploaded Workouts") {
                     ForEach(importedWorkouts) { workout in
                         workoutRow(workout)
                     }
@@ -91,13 +103,33 @@ public struct WorkoutLibraryView: View {
         }
         .navigationTitle("Workouts")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showWorkoutBuilder = true
+                } label: {
+                    Label("Build", systemImage: "plus")
+                }
                 Button {
                     isImportingZWO = true
                 } label: {
                     Label("Upload", systemImage: "square.and.arrow.down")
                 }
             }
+        }
+        .sheet(isPresented: $showWorkoutBuilder) {
+            WorkoutBuilderSheet(ftpWatts: store.settings.ftpWatts) { builtWorkout, startImmediately in
+                modelContext.insert(SavedWorkoutEntity(workout: builtWorkout))
+                try? modelContext.save()
+                store.showToast("Saved \"\(builtWorkout.title)\" (\(builtWorkout.steps.count) blocks)")
+                if startImmediately {
+                    store.rideEngine.startRide(workout: builtWorkout, mode: .erg)
+                    store.selectedTab = .ride
+                    onSelectionComplete?()
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 520, minHeight: 620)
+            #endif
         }
         .sheet(item: $previewingWorkout) { workout in
             WorkoutPlanPreviewSheet(

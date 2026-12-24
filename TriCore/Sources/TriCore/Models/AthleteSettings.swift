@@ -318,6 +318,14 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var autoSyncStrava: Bool
     /// Opt-in trainer simulation toggle (only honored in Debug/TestFlight builds; ALWAYS ignored in App Store Release builds).
     public var allowSimulatedTrainer: Bool
+    /// Synthesized 3-2-1-GO interval countdown and virtual gear-shift audio cues (mixes cleanly with Spotify).
+    public var rideAudioCuesEnabled: Bool
+    /// Master volume (0.0...1.0) for synthesized ride cues.
+    public var rideAudioVolume: Double
+    /// Optional subtle wind & freehub ambient audio in Virtual World.
+    public var rideAmbientAudioEnabled: Bool
+    /// Show AI companion/pacer cyclists on the 3D Virtual World road.
+    public var showVirtualPacers: Bool
 
     /// Full combined name (`firstName lastName`), falling back to legacy `name`.
     public var fullName: String {
@@ -423,7 +431,11 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         weeklyTargets: WeeklyTrainingTargets = WeeklyTrainingTargets(),
         autoSyncHealthKit: Bool = true,
         autoSyncStrava: Bool = false,
-        allowSimulatedTrainer: Bool = false
+        allowSimulatedTrainer: Bool = false,
+        rideAudioCuesEnabled: Bool = true,
+        rideAudioVolume: Double = 0.70,
+        rideAmbientAudioEnabled: Bool = false,
+        showVirtualPacers: Bool = true
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         let resolvedFirst: String
@@ -461,6 +473,10 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.autoSyncHealthKit = autoSyncHealthKit
         self.autoSyncStrava = autoSyncStrava
         self.allowSimulatedTrainer = allowSimulatedTrainer
+        self.rideAudioCuesEnabled = rideAudioCuesEnabled
+        self.rideAudioVolume = max(0.0, min(1.0, rideAudioVolume))
+        self.rideAmbientAudioEnabled = rideAmbientAudioEnabled
+        self.showVirtualPacers = showVirtualPacers
     }
 
     /// Backward-compatible decoder so existing TestFlight builds upgrade without losing saved settings.
@@ -507,6 +523,10 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.autoSyncHealthKit = try c.decodeIfPresent(Bool.self, forKey: .autoSyncHealthKit) ?? defaults.autoSyncHealthKit
         self.autoSyncStrava = try c.decodeIfPresent(Bool.self, forKey: .autoSyncStrava) ?? defaults.autoSyncStrava
         self.allowSimulatedTrainer = try c.decodeIfPresent(Bool.self, forKey: .allowSimulatedTrainer) ?? defaults.allowSimulatedTrainer
+        self.rideAudioCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAudioCuesEnabled) ?? defaults.rideAudioCuesEnabled
+        self.rideAudioVolume = max(0.0, min(1.0, try c.decodeIfPresent(Double.self, forKey: .rideAudioVolume) ?? defaults.rideAudioVolume))
+        self.rideAmbientAudioEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAmbientAudioEnabled) ?? defaults.rideAmbientAudioEnabled
+        self.showVirtualPacers = try c.decodeIfPresent(Bool.self, forKey: .showVirtualPacers) ?? defaults.showVirtualPacers
     }
 
     /// Tanaka formula for estimated max HR from age.
