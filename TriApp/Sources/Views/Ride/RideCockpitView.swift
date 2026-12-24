@@ -1,12 +1,15 @@
 import SwiftUI
 import Charts
 import TriCore
+#if os(iOS)
+import UIKit
+#endif
 
 /// Primary live indoor cycling cockpit combining:
 /// - Switchable Virtual World (SceneKit 3D), Live World (MapKit 3D Park / Satellite / Rider POV), and Data HUD
-/// - Rich Pre-Ride Data Hub & Structured Workout Plan Preview before starting
-/// - On-screen GPX course text cues & workout coaching banners
-/// - Instant ERG target control (e.g. 180W) + 1-tap Free Ride / SIM override
+/// - Clean uncluttered HUD: Camera, Lighting, Audio & Spotify controls stay hidden until long-pressing the screen or pulling/tapping Quick Controls
+/// - Condensed low-profile live telemetry dashboard keeping all metrics & charts clear of the cyclist
+/// - Instant ERG target control (e.g. 180W) + 1-tap Free Ride override
 /// - Clean single-line 24-speed Zwift Cog virtual shifting paddles (+ Mac keyboard shortcuts)
 /// - Live Polar H10 chest strap vs Apple Watch optical HR comparison
 /// - Smooth dual-series Swift Charts power & heart rate stream
@@ -21,6 +24,7 @@ public struct RideCockpitView: View {
     @State private var showWorkoutPlanSheet = false
     @State private var showWorkoutLibrarySheet = false
     @State private var showRouteLibrarySheet = false
+    @State private var showQuickControlsDrawer = false
     @State private var quickERGInput: String = "180"
     @State private var liveCameraStyle: LiveWorldCameraStyle = .detailed3D
     @State private var virtualCameraMode: VirtualCameraMode = .motoChase
@@ -44,26 +48,30 @@ public struct RideCockpitView: View {
         PowerZone.zone(forWatts: displayedWatts, ftp: store.settings.ftpWatts)
     }
 
+    private func triggerQuickControlsHaptic() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+    }
+
+    private func toggleQuickControlsDrawer() {
+        triggerQuickControlsHaptic()
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+            showQuickControlsDrawer.toggle()
+        }
+    }
+
     public var body: some View {
         ZStack {
             worldBackground
                 .ignoresSafeArea(edges: .bottom)
+                .contentShape(Rectangle())
+                .onLongPressGesture(minimumDuration: 0.35) {
+                    toggleQuickControlsDrawer()
+                }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 topControlBar
-
-                if engine.worldMode == .liveMap3D {
-                    liveCameraStyleBar
-                } else if engine.worldMode == .virtual3D {
-                    virtualWorldControlBar
-                }
-
-                // Spotify DJ mini bar sits cleanly below top controls, NEVER overlapping the slope chart
-                if engine.isRiding && !isMiniHUD && (store.spotifyService.isConnected || store.spotifyService.playback.hasTrack) {
-                    SpotifyRideMiniBar(spotify: store.spotifyService) {
-                        store.showSpotifySheet = true
-                    }
-                }
 
                 // Interrupted Ride Recovery Banner (shown pre-ride if a prior session was interrupted)
                 if !engine.isRiding, let checkpoint = engine.recoverableCheckpoint {
@@ -97,27 +105,47 @@ public struct RideCockpitView: View {
                 }
 
                 if engine.isRiding {
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 6)
                     if isMiniHUD {
                         compactMiniHUDStrip
-                    } else {
+                    } else if engine.worldMode == .dataOnly {
                         liveMetricsGrid
-                        if engine.worldMode == .dataOnly {
-                            expandedChartPanel
-                        } else {
-                            compactChartStrip
-                        }
+                        expandedChartPanel
                         rideActionControls
+                    } else {
+                        condensedLiveDashboard
                     }
                 } else if engine.worldMode == .dataOnly {
                     dataHUDPreRideView
                 } else {
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 10)
                     readyToRideCard
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            // On-demand Quick Controls Drawer (Camera, Lighting, Pacers, Audio & Spotify DJ)
+            // Revealed by long-pressing the screen, swiping/holding up on controls, or tapping the Controls button
+            if showQuickControlsDrawer {
+                Color.black.opacity(0.42)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            showQuickControlsDrawer = false
+                        }
+                    }
+                    .transition(.opacity)
+
+                VStack {
+                    Spacer(minLength: 0)
+                    quickControlsDrawer
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(20)
+            }
         }
         .preferredColorScheme(.dark)
         .task(id: engine.activeRoute.id) {
@@ -237,7 +265,7 @@ public struct RideCockpitView: View {
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.32), Color.clear, Color.black.opacity(0.55)],
+                    colors: [Color.black.opacity(0.26), Color.clear, Color.black.opacity(0.45)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -255,7 +283,7 @@ public struct RideCockpitView: View {
             )
             .overlay(
                 LinearGradient(
-                    colors: [Color.black.opacity(0.28), Color.clear, Color.black.opacity(0.55)],
+                    colors: [Color.black.opacity(0.24), Color.clear, Color.black.opacity(0.45)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -266,19 +294,45 @@ public struct RideCockpitView: View {
         }
     }
 
-    // MARK: - Top Control Bar & Camera Style Pills
+    // MARK: - Top Control Bar & On-Demand Quick Controls Drawer
 
     private var topControlBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Picker("World", selection: $engine.worldMode) {
                 ForEach(WorldDisplayMode.allCases) { mode in
                     Text(mode.shortLabel).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 210)
+            .frame(maxWidth: 204)
 
             Spacer(minLength: 4)
+
+            // Compact Quick Controls trigger (Camera, Lighting, Audio & Spotify DJ)
+            Button {
+                toggleQuickControlsDrawer()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption.weight(.bold))
+                    if store.spotifyService.playback.isPlaying {
+                        Circle()
+                            .fill(Color(red: 0.11, green: 0.73, blue: 0.33))
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                .foregroundStyle(showQuickControlsDrawer ? .black : .white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    showQuickControlsDrawer
+                        ? Color.cyan
+                        : Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Camera, Audio & Spotify Controls")
 
             if engine.isRiding {
                 Button {
@@ -291,31 +345,11 @@ public struct RideCockpitView: View {
                         .foregroundStyle(isMiniHUD ? .cyan : .white)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
-                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: Capsule())
+                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isMiniHUD ? "Expand HUD" : "Mini HUD")
             }
-
-            Button {
-                store.showSpotifySheet = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "music.note")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
-                    if store.spotifyService.playback.isPlaying {
-                        Circle()
-                            .fill(Color(red: 0.11, green: 0.73, blue: 0.33))
-                            .frame(width: 6, height: 6)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Spotify DJ")
 
             Button {
                 showSensorSheet = true
@@ -333,15 +367,130 @@ public struct RideCockpitView: View {
                             .foregroundStyle(.red)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 7)
-                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.86), in: Capsule())
+                .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: Capsule())
             }
             .buttonStyle(.plain)
         }
     }
 
-    private var virtualWorldControlBar: some View {
+    private var quickControlsDrawer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Ride Controls", systemImage: "slider.horizontal.3")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("Long-press screen anytime")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                        showQuickControlsDrawer = false
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Camera Views Section
+            if engine.worldMode == .virtual3D {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("CAMERA ANGLE")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                    virtualWorldCameraStrip
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("WORLD & AUDIO")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                    virtualWorldOptionsStrip
+                }
+            } else if engine.worldMode == .liveMap3D {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("MAP CAMERA & AUDIO")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                    liveCameraStyleBar
+                }
+            } else {
+                HStack {
+                    Text("AUDIO")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    rideAudioMenu
+                }
+            }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            // Spotify DJ Section (hidden from main ride HUD until summoned here!)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("SPOTIFY DJ", systemImage: "music.note")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                    Spacer()
+                    Button {
+                        showQuickControlsDrawer = false
+                        store.showSpotifySheet = true
+                    } label: {
+                        Text("Playlists & Albums")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.cyan)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if store.spotifyService.isConnected || store.spotifyService.playback.hasTrack {
+                    SpotifyRideMiniBar(spotify: store.spotifyService) {
+                        showQuickControlsDrawer = false
+                        store.showSpotifySheet = true
+                    }
+                } else {
+                    Button {
+                        showQuickControlsDrawer = false
+                        store.showSpotifySheet = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "music.note.list")
+                                .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                            Text("Open Spotify DJ & Curated Playlists")
+                                .font(.caption.bold())
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 520)
+        .background(Color(red: 0.06, green: 0.09, blue: 0.16).opacity(0.95), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.cyan.opacity(0.35), lineWidth: 1.2))
+        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+    }
+
+    private var virtualWorldCameraStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(VirtualCameraMode.allCases) { mode in
@@ -352,19 +501,25 @@ public struct RideCockpitView: View {
                         }
                     } label: {
                         Label(mode.rawValue, systemImage: mode.icon)
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .lineLimit(1)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
                             .background(
-                                isSelected ? AnyShapeStyle(Color.cyan.opacity(0.92)) : AnyShapeStyle(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82)),
+                                isSelected ? AnyShapeStyle(Color.cyan.opacity(0.95)) : AnyShapeStyle(Color.white.opacity(0.10)),
                                 in: Capsule()
                             )
                             .foregroundStyle(isSelected ? .black : .white)
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+    }
 
+    private var virtualWorldOptionsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
                 Menu {
                     ForEach(VirtualLightingMode.allCases) { light in
                         Button {
@@ -375,11 +530,11 @@ public struct RideCockpitView: View {
                     }
                 } label: {
                     Label(virtualLightingMode.rawValue, systemImage: virtualLightingMode.icon)
-                        .font(.caption2.weight(.bold))
+                        .font(.caption.weight(.bold))
                         .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.10), in: Capsule())
                         .foregroundStyle(.yellow)
                 }
 
@@ -387,14 +542,14 @@ public struct RideCockpitView: View {
                     store.settings.showVirtualPacers.toggle()
                 } label: {
                     Label("Pacers", systemImage: "person.2.fill")
-                        .font(.caption2.weight(.bold))
+                        .font(.caption.weight(.bold))
                         .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
                         .background(
                             store.settings.showVirtualPacers
                                 ? AnyShapeStyle(Color.green.opacity(0.28))
-                                : AnyShapeStyle(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82)),
+                                : AnyShapeStyle(Color.white.opacity(0.10)),
                             in: Capsule()
                         )
                         .foregroundStyle(store.settings.showVirtualPacers ? .green : .secondary)
@@ -411,15 +566,15 @@ public struct RideCockpitView: View {
                             Text("OSM 3D")
                                 .font(.caption2.weight(.bold))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.10), in: Capsule())
                         .foregroundStyle(.cyan)
                     } else if let s = osmScenery.activeScenery, s.routeID == engine.activeRoute.id, s.isLiveOSM {
                         Label("OSM \(s.buildings.count)B·\(s.lakes.count)L", systemImage: "building.2.fill")
                             .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
                             .background(Color.cyan.opacity(0.22), in: Capsule())
                             .foregroundStyle(.cyan)
                     }
@@ -432,20 +587,25 @@ public struct RideCockpitView: View {
         let anyAudioOn = store.settings.spokenTextCuesEnabled || store.settings.rideAudioCuesEnabled || store.settings.rideAmbientAudioEnabled
         return Menu {
             Toggle("Speak Text Cues", isOn: $store.settings.spokenTextCuesEnabled)
+            if store.settings.spokenTextCuesEnabled {
+                Picker("Coach Voice", selection: $store.settings.coachVoiceStyle) {
+                    ForEach(CoachVoiceStyle.allCases) { voice in
+                        Text(voice.shortName).tag(voice)
+                    }
+                }
+            }
             Toggle("3-2-1-GO & Shift Chimes", isOn: $store.settings.rideAudioCuesEnabled)
             Toggle("Ambient Wind", isOn: $store.settings.rideAmbientAudioEnabled)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: anyAudioOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.caption2.weight(.bold))
-                if store.settings.spokenTextCuesEnabled {
-                    Text("Voice")
-                        .font(.caption2.weight(.bold))
-                }
+                    .font(.caption.weight(.bold))
+                Text(store.settings.spokenTextCuesEnabled ? store.settings.coachVoiceStyle.shortName : "Audio")
+                    .font(.caption.weight(.bold))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.10), in: Capsule())
             .foregroundStyle(anyAudioOn ? .cyan : .secondary)
         }
         .accessibilityLabel("Ride Audio Settings")
@@ -992,7 +1152,316 @@ public struct RideCockpitView: View {
         }
     }
 
-    // MARK: - Compact Live Telemetry HUD (Leaves Upper ~55% Open for the Road Ahead!)
+    // MARK: - Condensed Low-Profile Live Dashboard (~45% Shorter, Keeps All Telemetry Clear of the Cyclist!)
+
+    private var condensedLiveDashboard: some View {
+        VStack(spacing: 6) {
+            // Subtle grabber bar: swipe up, tap, or hold to reveal Camera & Spotify controls
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(Color.white.opacity(0.28))
+                    .frame(width: 34, height: 3.5)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 2)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                toggleQuickControlsDrawer()
+            }
+
+            // Row 1: Primary Power (+ Zone & Target/Delta bar) + Dual Heart Rate (H10 vs Watch)
+            HStack(alignment: .center, spacing: 10) {
+                // Power block
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("\(displayedWatts)")
+                            .font(.system(size: 28, weight: .black, design: .rounded).monospacedDigit())
+                            .foregroundStyle(zoneColor(currentZone))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text("W")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                        Text(currentZone.shortCode)
+                            .font(.system(size: 9, weight: .heavy))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(zoneColor(currentZone).opacity(0.24), in: Capsule())
+                            .foregroundStyle(zoneColor(currentZone))
+                        Spacer(minLength: 2)
+                    }
+
+                    if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                        let delta = displayedWatts - target
+                        let isOnTarget = abs(delta) <= 5
+                        let deltaColor: Color = isOnTarget
+                            ? TriTheme.runEmerald
+                            : (delta > 0 ? TriTheme.coralOrange : TriTheme.electricCyan)
+
+                        HStack(spacing: 4) {
+                            Text(engine.isERGRecoveryGuardActive ? "GRD \(target)W" : "TGT \(target)W")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .white.opacity(0.88))
+                                .lineLimit(1)
+                            Text(isOnTarget ? "ON" : (delta > 0 ? "+\(delta)W" : "\(delta)W"))
+                                .font(.system(size: 9, weight: .heavy, design: .rounded).monospacedDigit())
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(deltaColor.opacity(0.24), in: Capsule())
+                                .foregroundStyle(deltaColor)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        powerTargetAccuracyBar(actualWatts: displayedWatts, targetWatts: target)
+                    } else {
+                        Text("Free Ride • G\(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 1, height: 42)
+
+                // Heart Rate block
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(systemName: "heart.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                        Text(engine.telemetry.chestHeartRateBPM.map(String.init) ?? "--")
+                            .font(.system(size: 28, weight: .black, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text("bpm")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+
+                    HStack(spacing: 4) {
+                        Text("H10")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        if let watchHR = engine.telemetry.watchHeartRateBPM {
+                            Text("• W \(watchHR)")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.pink)
+                                .lineLimit(1)
+                        }
+                        if let delta = engine.telemetry.watchVsChestHeartRateDelta {
+                            Text(delta >= 0 ? "+\(delta)" : "\(delta)")
+                                .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(abs(delta) <= 3 ? Color.green.opacity(0.24) : Color.orange.opacity(0.24), in: Capsule())
+                                .foregroundStyle(abs(delta) <= 3 ? .green : .orange)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider().overlay(Color.white.opacity(0.10))
+
+            // Row 2: Inline 5-metric strip (CAD, SPEED, DIST, GRADE, TIME)
+            HStack(spacing: 0) {
+                condensedInlineStat(title: "CAD", value: "\(Int(engine.telemetry.cadenceRPM.rounded()))", unit: "rpm")
+                condensedInlineStat(
+                    title: "SPD",
+                    value: String(format: "%.1f", units.formatSpeed(metersPerSecond: engine.telemetry.speedMetersPerSecond)),
+                    unit: units.speedSymbol
+                )
+                condensedInlineStat(
+                    title: "DIST",
+                    value: String(format: "%.2f", units.formatDistance(meters: engine.telemetry.distanceMeters)),
+                    unit: units.distanceSymbol
+                )
+                condensedInlineStat(
+                    title: "GRD",
+                    value: String(format: "%+.1f%%", engine.telemetry.currentGradePercent),
+                    unit: ""
+                )
+                condensedInlineStat(title: "TIME", value: formatClock(engine.telemetry.elapsedSeconds), unit: "")
+            }
+
+            // Row 3: Slim 32pt dual-series live Power & HR sparkline (with yellow ERG target line)
+            Chart {
+                if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                    RuleMark(y: .value("Target", target))
+                        .foregroundStyle(Color.yellow.opacity(0.82))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                }
+
+                ForEach(engine.recentSamples, id: \.elapsedSeconds) { sample in
+                    AreaMark(
+                        x: .value("Time", sample.elapsedSeconds),
+                        y: .value("Watts", sample.powerWatts)
+                    )
+                    .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+
+                    LineMark(
+                        x: .value("Time", sample.elapsedSeconds),
+                        y: .value("Watts", sample.powerWatts),
+                        series: .value("Metric", "Power")
+                    )
+                    .foregroundStyle(.cyan)
+                    .lineStyle(StrokeStyle(lineWidth: 1.8))
+
+                    if let hr = sample.chestHeartRateBPM {
+                        LineMark(
+                            x: .value("Time", sample.elapsedSeconds),
+                            y: .value("HR", hr),
+                            series: .value("Metric", "HR")
+                        )
+                        .foregroundStyle(.red)
+                        .lineStyle(StrokeStyle(lineWidth: 1.4))
+                    }
+                }
+            }
+            .chartXScale(domain: liveChartXDomain)
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .frame(height: 30)
+
+            // Row 4: Single-row ERG/Free toggle + ±5W / Virtual Shift + Pause + Stop
+            HStack(spacing: 6) {
+                Button {
+                    let next: TrainerControlMode = (engine.controlMode == .erg) ? .freeRide : .erg
+                    engine.setControlMode(next)
+                } label: {
+                    Text(engine.controlMode == .erg ? "ERG" : "FREE")
+                        .font(.system(size: 11, weight: .black))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(
+                            engine.controlMode == .erg ? Color.cyan.opacity(0.24) : Color.orange.opacity(0.24),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(engine.controlMode == .erg ? Color.cyan.opacity(0.55) : Color.orange.opacity(0.55), lineWidth: 1)
+                        )
+                        .foregroundStyle(engine.controlMode == .erg ? .cyan : .orange)
+                }
+                .buttonStyle(.plain)
+
+                if engine.controlMode == .erg {
+                    condensedControlButton(title: "5W", systemImage: "minus") {
+                        engine.adjustTargetPower(deltaWatts: -5)
+                    }
+                    .keyboardShortcut(.downArrow, modifiers: [])
+
+                    condensedControlButton(title: "5W", systemImage: "plus") {
+                        engine.adjustTargetPower(deltaWatts: 5)
+                    }
+                    .keyboardShortcut(.upArrow, modifiers: [])
+                } else {
+                    condensedControlButton(title: "Down", systemImage: "chevron.down") {
+                        engine.shiftGear(delta: -1)
+                    }
+                    .keyboardShortcut("[", modifiers: [])
+
+                    Text("G\(engine.virtualGear)")
+                        .font(.caption.bold().monospacedDigit())
+                        .lineLimit(1)
+                        .frame(minWidth: 30)
+
+                    condensedControlButton(title: "Up", systemImage: "chevron.up") {
+                        engine.shiftGear(delta: 1)
+                    }
+                    .keyboardShortcut("]", modifiers: [])
+                }
+
+                Button {
+                    engine.togglePause()
+                } label: {
+                    Image(systemName: engine.isPaused ? "play.fill" : "pause.fill")
+                        .font(.caption.bold())
+                        .frame(width: 40, height: 34)
+                        .background(engine.isPaused ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.space, modifiers: [])
+
+                Button {
+                    if let completed = engine.finishRide() {
+                        store.pendingSummaryRide = completed
+                    }
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.caption.bold())
+                        .frame(width: 40, height: 34)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 28)
+                .onEnded { value in
+                    if value.translation.height < -28 && abs(value.translation.width) < 60 {
+                        toggleQuickControlsDrawer()
+                    }
+                }
+        )
+    }
+
+    private func condensedInlineStat(title: String, value: String, unit: String) -> some View {
+        VStack(spacing: 0.5) {
+            Text(title)
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text(value)
+                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 8))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func condensedControlButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10, weight: .bold))
+                Text(title)
+                    .font(.system(size: 11, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(Color.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Data HUD Mode Full Telemetry Grid
 
     private var liveMetricsGrid: some View {
         VStack(spacing: 8) {

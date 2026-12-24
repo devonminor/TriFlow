@@ -116,6 +116,41 @@ public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Natural AI neural coach voices (served via TriFlow Cloud TTS & cached on-device) with local offline fallback.
+public enum CoachVoiceStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case coachMaya = "maya"
+    case coachAlex = "alex"
+    case coachSam = "sam"
+    case coachMarcus = "marcus"
+    case deviceOffline = "device_offline"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .coachMaya: return "AI Coach Maya (Warm & Energetic)"
+        case .coachAlex: return "AI Coach Alex (Clear & Steady)"
+        case .coachSam: return "AI Coach Sam (Calm Endurance)"
+        case .coachMarcus: return "AI Coach Marcus (Upbeat)"
+        case .deviceOffline: return "On-Device Voice (Offline)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .coachMaya: return "AI Maya"
+        case .coachAlex: return "AI Alex"
+        case .coachSam: return "AI Sam"
+        case .coachMarcus: return "AI Marcus"
+        case .deviceOffline: return "On-Device"
+        }
+    }
+
+    public var usesCloudNeuralVoice: Bool {
+        self != .deviceOffline
+    }
+}
+
 /// Weekly triathlon, strength, and toggleable recovery/support schedule targets.
 public struct WeeklyTrainingTargets: Codable, Equatable, Sendable {
     public var strengthSessionsPerWeek: Int
@@ -322,6 +357,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var rideAudioCuesEnabled: Bool
     /// Speak workout coach prompts and GPX route text cues out loud (gently ducks Spotify while speaking).
     public var spokenTextCuesEnabled: Bool
+    /// Selected AI neural coach voice (or offline on-device voice).
+    public var coachVoiceStyle: CoachVoiceStyle
     /// Master volume (0.0...1.0) for synthesized ride cues and spoken announcements.
     public var rideAudioVolume: Double
     /// Optional subtle wind & freehub ambient audio in Virtual World.
@@ -436,6 +473,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         allowSimulatedTrainer: Bool = false,
         rideAudioCuesEnabled: Bool = true,
         spokenTextCuesEnabled: Bool = true,
+        coachVoiceStyle: CoachVoiceStyle = .coachMaya,
         rideAudioVolume: Double = 0.70,
         rideAmbientAudioEnabled: Bool = false,
         showVirtualPacers: Bool = true
@@ -478,6 +516,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.allowSimulatedTrainer = allowSimulatedTrainer
         self.rideAudioCuesEnabled = rideAudioCuesEnabled
         self.spokenTextCuesEnabled = spokenTextCuesEnabled
+        self.coachVoiceStyle = coachVoiceStyle
         self.rideAudioVolume = max(0.0, min(1.0, rideAudioVolume))
         self.rideAmbientAudioEnabled = rideAmbientAudioEnabled
         self.showVirtualPacers = showVirtualPacers
@@ -529,6 +568,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.allowSimulatedTrainer = try c.decodeIfPresent(Bool.self, forKey: .allowSimulatedTrainer) ?? defaults.allowSimulatedTrainer
         self.rideAudioCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAudioCuesEnabled) ?? defaults.rideAudioCuesEnabled
         self.spokenTextCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .spokenTextCuesEnabled) ?? defaults.spokenTextCuesEnabled
+        self.coachVoiceStyle = try c.decodeIfPresent(CoachVoiceStyle.self, forKey: .coachVoiceStyle) ?? defaults.coachVoiceStyle
         self.rideAudioVolume = max(0.0, min(1.0, try c.decodeIfPresent(Double.self, forKey: .rideAudioVolume) ?? defaults.rideAudioVolume))
         self.rideAmbientAudioEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAmbientAudioEnabled) ?? defaults.rideAmbientAudioEnabled
         self.showVirtualPacers = try c.decodeIfPresent(Bool.self, forKey: .showVirtualPacers) ?? defaults.showVirtualPacers

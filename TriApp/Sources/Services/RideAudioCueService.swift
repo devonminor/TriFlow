@@ -1,8 +1,10 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 import TriCore
 
-/// Lightweight procedural audio cue + text-to-speech coach engine using `AVAudioEngine` & `AVSpeechSynthesizer`.
+/// Procedural audio cue + natural AI Coach voice engine using `AVAudioEngine`, `AVAudioPlayer` (Cloud Neural TTS),
+/// and `AVSpeechSynthesizer` (seamless offline fallback).
 /// Configures `AVAudioSession` with `.mixWithOthers` (and temporary `.duckOthers` only while a spoken cue plays)
 /// so Spotify and other music apps keep playing uninterrupted while cues speak clearly on top.
 @MainActor
@@ -14,8 +16,22 @@ public final class RideAudioCueService {
     private var isEngineRunning = false
     private var isAmbientPlaying = false
 
+    private var neuralAudioPlayer: AVAudioPlayer?
+    private let neuralPlayerDelegate = NeuralAudioPlayerDelegate()
+    private var activeSpeechTask: Task<Void, Never>?
+
     private let speechSynthesizer = AVSpeechSynthesizer()
     private let speechDelegate = SpeechDuckingDelegate()
+
+    private let urlSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 5.5
+        cfg.timeoutIntervalForResource = 8.0
+        return URLSession(configuration: cfg)
+    }()
+
+    public var ttsEndpointURL: URL = URL(string: "https://triflow-mcp-393294283768.us-east1.run.app/api/v1/tts")!
+    public var coachVoiceStyle: CoachVoiceStyle = .coachMaya
 
     public var isCuesEnabled: Bool = true
     public var isSpokenCuesEnabled: Bool = true {
@@ -27,7 +43,9 @@ public final class RideAudioCueService {
     }
     public var volume: Double = 0.70 {
         didSet {
-            cuePlayer?.volume = Float(max(0.0, min(1.0, volume)))
+            let v = Float(max(0.0, min(1.0, volume)))
+            cuePlayer?.volume = v
+            neuralAudioPlayer?.volume = max(0.25, v)
         }
     }
     public var isAmbientEnabled: Bool = false {
@@ -46,6 +64,13 @@ public final class RideAudioCueService {
             }
         }
         speechSynthesizer.delegate = speechDelegate
+
+        neuralPlayerDelegate.onPlaybackFinished = { [weak self] in
+            Task { @MainActor in
+                self?.neuralAudioPlayer = nil
+                self?.restoreAudioSessionAfterSpeech()
+            }
+        }
     }
 
     public func handleEvent(_ event: RideAudioEvent) {
@@ -113,6 +138,12 @@ public final class RideAudioCueService {
     }
 
     public func stopSpeaking() {
+        activeSpeechTask?.cancel()
+        activeSpeechTask = nil
+        if let player = neuralAudioPlayer {
+            player.stop()
+            neuralAudioPlayer = nil
+        }
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
@@ -125,12 +156,89 @@ public final class RideAudioCueService {
         stopSpeaking()
     }
 
-    // MARK: - Spoken Text Cues (with Temporary Spotify Ducking)
+    // MARK: - Natural AI Neural Speech (Disk-Cached MP3 + Seamless Offline Fallback)
 
     private func speakText(_ rawText: String) {
-        let cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = rawText
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
 
+        activeSpeechTask?.cancel()
+        activeSpeechTask = nil
+        if let player = neuralAudioPlayer {
+            player.stop()
+            neuralAudioPlayer = nil
+        }
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+
+        let voice = coachVoiceStyle
+        guard voice.usesCloudNeuralVoice else {
+            speakWithLocalAppleVoice(cleaned)
+            return
+        }
+
+        // Instant zero-latency playback if this cue is already cached on disk
+        if let cachedData = loadCachedTTSData(text: cleaned, voice: voice) {
+            if playNeuralAudioData(cachedData) {
+                return
+            }
+        }
+
+        let endpoint = ttsEndpointURL
+        let session = urlSession
+        activeSpeechTask = Task { [weak self] in
+            let fetchedData = await Self.fetchNeuralTTS(
+                text: cleaned,
+                voice: voice,
+                endpoint: endpoint,
+                session: session
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                if let data = fetchedData, self.playNeuralAudioData(data) {
+                    self.saveCachedTTSData(data, text: cleaned, voice: voice)
+                } else {
+                    self.speakWithLocalAppleVoice(cleaned)
+                }
+            }
+        }
+    }
+
+    private func playNeuralAudioData(_ data: Data) -> Bool {
+        activateDuckingAudioSession()
+        do {
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = neuralPlayerDelegate
+            player.volume = Float(max(0.25, min(1.0, volume)))
+            player.prepareToPlay()
+            guard player.play() else {
+                restoreAudioSessionAfterSpeech()
+                return false
+            }
+            neuralAudioPlayer = player
+            return true
+        } catch {
+            restoreAudioSessionAfterSpeech()
+            return false
+        }
+    }
+
+    private func speakWithLocalAppleVoice(_ cleaned: String) {
+        activateDuckingAudioSession()
+        let utterance = AVSpeechUtterance(string: cleaned)
+        utterance.voice = bestVoice()
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 0.98)
+        utterance.pitchMultiplier = 1.0
+        utterance.volume = Float(max(0.25, min(1.0, volume)))
+        utterance.postUtteranceDelay = 0.15
+        speechSynthesizer.speak(utterance)
+    }
+
+    private func activateDuckingAudioSession() {
         #if os(iOS)
         do {
             let session = AVAudioSession.sharedInstance()
@@ -140,23 +248,11 @@ public final class RideAudioCueService {
             // Continue gracefully even if session ducking is unavailable
         }
         #endif
-
-        if speechSynthesizer.isSpeaking {
-            speechSynthesizer.stopSpeaking(at: .word)
-        }
-
-        let utterance = AVSpeechUtterance(string: cleaned)
-        utterance.voice = bestVoice()
-        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.02)
-        utterance.pitchMultiplier = 1.0
-        utterance.volume = Float(max(0.25, min(1.0, volume)))
-        utterance.postUtteranceDelay = 0.15
-        speechSynthesizer.speak(utterance)
     }
 
     private func restoreAudioSessionAfterSpeech() {
         #if os(iOS)
-        guard !speechSynthesizer.isSpeaking else { return }
+        guard !speechSynthesizer.isSpeaking, neuralAudioPlayer?.isPlaying != true else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             // Restore mixWithOthers without duckOthers so Spotify returns cleanly to full volume
@@ -166,6 +262,56 @@ public final class RideAudioCueService {
             // Non-fatal
         }
         #endif
+    }
+
+    nonisolated private static func fetchNeuralTTS(
+        text: String,
+        voice: CoachVoiceStyle,
+        endpoint: URL,
+        session: URLSession
+    ) async -> Data? {
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
+        let payload: [String: String] = ["text": String(text.prefix(320)), "voice": voice.rawValue]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        req.httpBody = body
+
+        do {
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  data.count > 256 else {
+                return nil
+            }
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    private func ttsCacheURL(text: String, voice: CoachVoiceStyle) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = base.appendingPathComponent("TriFlow/TTSCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let key = "\(voice.rawValue):\(text)"
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent("\(hex).mp3")
+    }
+
+    private func loadCachedTTSData(text: String, voice: CoachVoiceStyle) -> Data? {
+        guard let url = ttsCacheURL(text: text, voice: voice),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    private func saveCachedTTSData(_ data: Data, text: String, voice: CoachVoiceStyle) {
+        guard let url = ttsCacheURL(text: text, voice: voice) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     private func bestVoice() -> AVSpeechSynthesisVoice? {
@@ -335,5 +481,18 @@ private final class SpeechDuckingDelegate: NSObject, AVSpeechSynthesizerDelegate
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         onSpeechFinished?()
+    }
+}
+
+/// Nonisolated delegate bridging `AVAudioPlayerDelegate` back to `RideAudioCueService` cleanly under Swift 6.
+private final class NeuralAudioPlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+    var onPlaybackFinished: (@Sendable () -> Void)?
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onPlaybackFinished?()
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        onPlaybackFinished?()
     }
 }

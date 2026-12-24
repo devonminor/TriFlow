@@ -1,8 +1,9 @@
 import Foundation
 import SceneKit
 
-/// Parametric aero road bike + articulated cyclist with exact 2-link leg inverse kinematics
-/// so cycling shoes stay locked to the spinning crank pedals across seated, standing climb, and aero postures.
+/// Parametric aero road bike + articulated cyclist with verified right-hand-rule 2-link IK
+/// for both legs (knees forward, shoes locked to spinning pedals) and arms (elbows natural,
+/// hands firmly gripping the handlebar hoods across seated, standing climb, and aero postures).
 public enum RealisticCyclistBuilder {
     #if os(iOS)
     public typealias PlatformColor = UIColor
@@ -46,22 +47,33 @@ public enum RealisticCyclistBuilder {
         public let crankPivot = SCNNode()
         public let upperBody = SCNNode()
         public let headPivot = SCNNode()
+
+        // Legs (2-link IK in rig.root coordinates)
         public let leftThighPivot = SCNNode()
         public let rightThighPivot = SCNNode()
         public let leftCalfPivot = SCNNode()
         public let rightCalfPivot = SCNNode()
         public let leftFootNode = SCNNode()
         public let rightFootNode = SCNNode()
-        public let leftArmPivot = SCNNode()
-        public let rightArmPivot = SCNNode()
+
+        // Arms (2-link IK in rig.root coordinates, physically connected from shoulder -> elbow -> hand on hoods)
+        public let leftShoulderPivot = SCNNode()
+        public let rightShoulderPivot = SCNNode()
+        public let leftElbowPivot = SCNNode()
+        public let rightElbowPivot = SCNNode()
+
         public let tailLightMaterial = SCNMaterial()
         public let headLightMaterial = SCNMaterial()
 
-        // Kinematic constants (meters, matching realistic 700c road bike geometry)
+        // Kinematic constants (meters, matching 700c road bike geometry)
         let bbPosition = (y: 0.30, z: 0.08)
+        let hoodPosition = (y: 0.90, z: -0.54)
         let crankRadius = 0.175
         let thighLength = 0.42
         let calfLength = 0.41
+        let upperArmLength = 0.31
+        let forearmLength = 0.30
+        let torsoLength = 0.49
     }
 
     /// Builds a complete multi-part aero road bike and articulated cyclist.
@@ -141,7 +153,6 @@ public enum RealisticCyclistBuilder {
             rimNode.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(Double.pi / 2))
             wheel.addChildNode(rimNode)
 
-            // Hub & metallic disc brake rotor
             let hub = SCNCylinder(radius: 0.026, height: 0.09)
             hub.materials = [metalMat]
             let hubNode = SCNNode(geometry: hub)
@@ -155,7 +166,6 @@ public enum RealisticCyclistBuilder {
             rotorNode.position = SCNVector3(SCNFloat(-0.036), SCNFloat(0), SCNFloat(0))
             wheel.addChildNode(rotorNode)
 
-            // 6 slim spokes
             for s in 0..<6 {
                 let spoke = SCNBox(width: 0.008, height: 0.60, length: 0.008, chamferRadius: 0)
                 spoke.materials = [metalMat]
@@ -174,7 +184,6 @@ public enum RealisticCyclistBuilder {
         rig.frontWheel.position = SCNVector3(SCNFloat(0), SCNFloat(0.35), SCNFloat(-0.55))
         rig.root.addChildNode(rig.frontWheel)
 
-        // Helper to connect two 3D points with a clean tapered aero frame tube
         func addTube(from a: (Double, Double, Double), to b: (Double, Double, Double), radius: CGFloat, material: SCNMaterial, parent: SCNNode) {
             let dx = b.0 - a.0, dy = b.1 - a.1, dz = b.2 - a.2
             let len = sqrt(dx * dx + dy * dy + dz * dz)
@@ -183,11 +192,8 @@ public enum RealisticCyclistBuilder {
             cyl.materials = [material]
             let node = SCNNode(geometry: cyl)
             node.position = SCNVector3(SCNFloat((a.0 + b.0) / 2), SCNFloat((a.1 + b.1) / 2), SCNFloat((a.2 + b.2) / 2))
-            let dir = SCNVector3(SCNFloat(dx), SCNFloat(dy), SCNFloat(dz))
-            // Align +Y cylinder axis along dir
             let pitch = atan2(sqrt(dx * dx + dz * dz), dy)
             let yaw = atan2(dx, dz)
-            _ = dir
             node.eulerAngles = SCNVector3(SCNFloat(pitch), SCNFloat(yaw), SCNFloat(0))
             parent.addChildNode(node)
         }
@@ -202,16 +208,14 @@ public enum RealisticCyclistBuilder {
         let frontAxleL = (-0.055, 0.35, -0.55)
         let frontAxleR = (0.055, 0.35, -0.55)
 
-        addTube(from: seatCluster, to: headTop, radius: 0.022, material: frameMat, parent: rig.root) // Top tube
-        addTube(from: bb, to: headBot, radius: 0.028, material: frameMat, parent: rig.root)          // Aero down tube
-        addTube(from: bb, to: seatCluster, radius: 0.024, material: frameMat, parent: rig.root)      // Seat tube
-        addTube(from: headTop, to: headBot, radius: 0.026, material: frameMat, parent: rig.root)     // Head tube
-        // Seatstays & chainstays
+        addTube(from: seatCluster, to: headTop, radius: 0.022, material: frameMat, parent: rig.root)
+        addTube(from: bb, to: headBot, radius: 0.028, material: frameMat, parent: rig.root)
+        addTube(from: bb, to: seatCluster, radius: 0.024, material: frameMat, parent: rig.root)
+        addTube(from: headTop, to: headBot, radius: 0.026, material: frameMat, parent: rig.root)
         addTube(from: seatCluster, to: rearAxleL, radius: 0.012, material: frameMat, parent: rig.root)
         addTube(from: seatCluster, to: rearAxleR, radius: 0.012, material: frameMat, parent: rig.root)
         addTube(from: bb, to: rearAxleL, radius: 0.014, material: frameMat, parent: rig.root)
         addTube(from: bb, to: rearAxleR, radius: 0.014, material: frameMat, parent: rig.root)
-        // Carbon front fork blades
         addTube(from: headBot, to: frontAxleL, radius: 0.015, material: carbonMat, parent: rig.root)
         addTube(from: headBot, to: frontAxleR, radius: 0.015, material: carbonMat, parent: rig.root)
 
@@ -232,15 +236,13 @@ public enum RealisticCyclistBuilder {
         topBarNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.87), SCNFloat(-0.49))
         rig.root.addChildNode(topBarNode)
 
-        for side: Double in [-0.21, 0.21] {
-            // Hoods
+        for side: Double in [-0.20, 0.20] {
             let hood = SCNCapsule(capRadius: 0.022, height: 0.11)
             hood.materials = [tireMat]
             let hNode = SCNNode(geometry: hood)
             hNode.eulerAngles = SCNVector3(SCNFloat(0.45), SCNFloat(0), SCNFloat(0))
-            hNode.position = SCNVector3(SCNFloat(side), SCNFloat(0.90), SCNFloat(-0.56))
+            hNode.position = SCNVector3(SCNFloat(side), SCNFloat(0.90), SCNFloat(-0.55))
             rig.root.addChildNode(hNode)
-            // Drops
             addTube(from: (side, 0.87, -0.50), to: (side, 0.76, -0.55), radius: 0.013, material: tireMat, parent: rig.root)
             addTube(from: (side, 0.76, -0.55), to: (side, 0.75, -0.44), radius: 0.013, material: tireMat, parent: rig.root)
         }
@@ -295,17 +297,15 @@ public enum RealisticCyclistBuilder {
 
         // MARK: Articulated Cyclist Body
         rig.upperBody.position = SCNVector3(SCNFloat(0), SCNFloat(0.95), SCNFloat(0.24))
-        rig.upperBody.eulerAngles = SCNVector3(SCNFloat(-0.58), SCNFloat(0), SCNFloat(0))
+        rig.upperBody.eulerAngles = SCNVector3(SCNFloat(-0.68), SCNFloat(0), SCNFloat(0))
         rig.root.addChildNode(rig.upperBody)
 
-        // Pelvis / bib shorts base
         let pelvis = SCNSphere(radius: 0.15)
         pelvis.materials = [bibMat]
         let pNode = SCNNode(geometry: pelvis)
         pNode.scale = SCNVector3(SCNFloat(1.08), SCNFloat(0.75), SCNFloat(0.95))
         rig.upperBody.addChildNode(pNode)
 
-        // Sculpted athletic torso + jersey racing band + back pockets
         let torso = SCNCapsule(capRadius: 0.165, height: 0.56)
         torso.materials = [jerseyMat]
         let tNode = SCNNode(geometry: torso)
@@ -320,16 +320,15 @@ public enum RealisticCyclistBuilder {
         bandNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.32), SCNFloat(0))
         rig.upperBody.addChildNode(bandNode)
 
-        // Shoulders
         let shoulders = SCNCapsule(capRadius: 0.085, height: 0.42)
         shoulders.materials = [jerseyMat]
         let shNode = SCNNode(geometry: shoulders)
         shNode.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(Double.pi / 2))
-        shNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.49), SCNFloat(0))
+        shNode.position = SCNVector3(SCNFloat(0), SCNFloat(rig.torsoLength), SCNFloat(0))
         rig.upperBody.addChildNode(shNode)
 
         // Neck + Head + Aero Helmet + Cycling Sunglasses
-        rig.headPivot.position = SCNVector3(SCNFloat(0), SCNFloat(0.58), SCNFloat(-0.02))
+        rig.headPivot.position = SCNVector3(SCNFloat(0), SCNFloat(0.57), SCNFloat(-0.02))
         rig.upperBody.addChildNode(rig.headPivot)
 
         let neck = SCNCylinder(radius: 0.052, height: 0.10)
@@ -351,7 +350,6 @@ public enum RealisticCyclistBuilder {
         helmetNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.19), SCNFloat(-0.01))
         rig.headPivot.addChildNode(helmetNode)
 
-        // Wraparound aero sunglasses
         let shades = SCNBox(width: 0.155, height: 0.044, length: 0.055, chamferRadius: 0.014)
         shades.firstMaterial?.diffuse.contents = PlatformColor(red: 0.05, green: 0.10, blue: 0.18, alpha: 1)
         shades.firstMaterial?.metalness.contents = 0.9
@@ -360,37 +358,55 @@ public enum RealisticCyclistBuilder {
         shadesNode.position = SCNVector3(SCNFloat(0), SCNFloat(0.145), SCNFloat(-0.10))
         rig.headPivot.addChildNode(shadesNode)
 
-        // Articulated arms reaching forward to grip brake hoods
-        func attachArm(sideX: Double, pivot: SCNNode) {
-            pivot.position = SCNVector3(SCNFloat(sideX), SCNFloat(0.49), SCNFloat(-0.02))
-            rig.upperBody.addChildNode(pivot)
+        // Physically connected 2-link IK Arms (parented to rig.root so shoulder -> elbow -> hand on hoods never detaches!)
+        func attachArm(shoulderPivot: SCNNode, elbowPivot: SCNNode) {
+            rig.root.addChildNode(shoulderPivot)
 
-            let sleeve = SCNCapsule(capRadius: 0.054, height: 0.25)
-            sleeve.materials = [jerseyMat]
-            let sNode = SCNNode(geometry: sleeve)
-            sNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.12), SCNFloat(0))
-            pivot.addChildNode(sNode)
+            // Shoulder cap
+            let cap = SCNSphere(radius: 0.068)
+            cap.materials = [jerseyMat]
+            shoulderPivot.addChildNode(SCNNode(geometry: cap))
 
-            let forearm = SCNCapsule(capRadius: 0.042, height: 0.34)
+            // Upper arm (jersey sleeve + tricep)
+            let upperArm = SCNCapsule(capRadius: 0.052, height: CGFloat(rig.upperArmLength))
+            upperArm.materials = [jerseyMat]
+            let uaNode = SCNNode(geometry: upperArm)
+            uaNode.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.upperArmLength / 2), SCNFloat(0))
+            shoulderPivot.addChildNode(uaNode)
+
+            // Elbow joint directly at bottom of upper arm
+            elbowPivot.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.upperArmLength), SCNFloat(0))
+            shoulderPivot.addChildNode(elbowPivot)
+
+            let elbowSphere = SCNSphere(radius: 0.046)
+            elbowSphere.materials = [skinMat]
+            elbowPivot.addChildNode(SCNNode(geometry: elbowSphere))
+
+            // Forearm connected seamlessly to elbow
+            let forearm = SCNCapsule(capRadius: 0.042, height: CGFloat(rig.forearmLength))
             forearm.materials = [skinMat]
-            let fNode = SCNNode(geometry: forearm)
-            fNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.34), SCNFloat(-0.08))
-            fNode.eulerAngles = SCNVector3(SCNFloat(-0.42), SCNFloat(0), SCNFloat(0))
-            pivot.addChildNode(fNode)
+            let faNode = SCNNode(geometry: forearm)
+            faNode.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.forearmLength / 2), SCNFloat(0))
+            elbowPivot.addChildNode(faNode)
 
-            let glove = SCNSphere(radius: 0.044)
+            // Gloved hand gripping brake hood right at bottom of forearm
+            let glove = SCNSphere(radius: 0.046)
             glove.materials = [accentMat]
             let gNode = SCNNode(geometry: glove)
-            gNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.48), SCNFloat(-0.15))
-            pivot.addChildNode(gNode)
+            gNode.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.forearmLength), SCNFloat(0))
+            elbowPivot.addChildNode(gNode)
         }
-        attachArm(sideX: -0.21, pivot: rig.leftArmPivot)
-        attachArm(sideX: 0.21, pivot: rig.rightArmPivot)
+        attachArm(shoulderPivot: rig.leftShoulderPivot, elbowPivot: rig.leftElbowPivot)
+        attachArm(shoulderPivot: rig.rightShoulderPivot, elbowPivot: rig.rightElbowPivot)
 
-        // Articulated legs + cycling shoes driven by 2-link IK
+        // Articulated 2-link IK Legs + cycling shoes
         func attachLeg(sideX: Double, thighPivot: SCNNode, calfPivot: SCNNode, footNode: SCNNode) {
             thighPivot.position = SCNVector3(SCNFloat(sideX), SCNFloat(0.92), SCNFloat(0.22))
             rig.root.addChildNode(thighPivot)
+
+            let hipBall = SCNSphere(radius: 0.075)
+            hipBall.materials = [bibMat]
+            thighPivot.addChildNode(SCNNode(geometry: hipBall))
 
             let thigh = SCNCapsule(capRadius: 0.072, height: CGFloat(rig.thighLength))
             thigh.materials = [bibMat]
@@ -401,18 +417,17 @@ public enum RealisticCyclistBuilder {
             calfPivot.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.thighLength), SCNFloat(0))
             thighPivot.addChildNode(calfPivot)
 
-            let knee = SCNSphere(radius: 0.058)
+            let knee = SCNSphere(radius: 0.056)
             knee.materials = [skinMat]
             calfPivot.addChildNode(SCNNode(geometry: knee))
 
-            let calf = SCNCapsule(capRadius: 0.052, height: CGFloat(rig.calfLength))
+            let calf = SCNCapsule(capRadius: 0.050, height: CGFloat(rig.calfLength))
             calf.materials = [skinMat]
             let calfNode = SCNNode(geometry: calf)
             calfNode.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.calfLength / 2), SCNFloat(0))
             calfPivot.addChildNode(calfNode)
 
-            // White sock cuff
-            let sock = SCNCylinder(radius: 0.044, height: 0.13)
+            let sock = SCNCylinder(radius: 0.043, height: 0.13)
             sock.materials = [shoeMat]
             let sockNode = SCNNode(geometry: sock)
             sockNode.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.calfLength + 0.07), SCNFloat(0))
@@ -421,10 +436,10 @@ public enum RealisticCyclistBuilder {
             footNode.position = SCNVector3(SCNFloat(0), SCNFloat(-rig.calfLength), SCNFloat(0))
             calfPivot.addChildNode(footNode)
 
-            let shoe = SCNBox(width: 0.088, height: 0.064, length: 0.23, chamferRadius: 0.025)
+            let shoe = SCNBox(width: 0.088, height: 0.062, length: 0.23, chamferRadius: 0.024)
             shoe.materials = [shoeMat]
             let shoeNode = SCNNode(geometry: shoe)
-            shoeNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.02), SCNFloat(-0.06))
+            shoeNode.position = SCNVector3(SCNFloat(0), SCNFloat(-0.02), SCNFloat(-0.055))
             footNode.addChildNode(shoeNode)
         }
         attachLeg(sideX: -0.125, thighPivot: rig.leftThighPivot, calfPivot: rig.leftCalfPivot, footNode: rig.leftFootNode)
@@ -433,7 +448,10 @@ public enum RealisticCyclistBuilder {
         return rig
     }
 
-    /// Updates wheels, crankset, 2-link IK pedaling legs, torso lean, arms, head look, and bike rock at 60 FPS.
+    /// Updates wheels, crankset, anatomically exact 2-link IK legs (knees forward!) & arms (hands on hoods!).
+    /// Verified SceneKit +X Right-Hand Rule:
+    /// - Rotating a downward vector (0, -L, 0) by +theta around +X yields (0, -L cos(theta), -L sin(theta)) -> FORWARD (-Z)!
+    /// - Rotating an upward vector (0, +L, 0) by -beta around +X yields (0, +L cos(beta), -L sin(beta)) -> LEANS FORWARD (-Z)!
     public static func animate(
         rig: CyclistRig,
         wheelAngle: Double,
@@ -446,61 +464,96 @@ public enum RealisticCyclistBuilder {
     ) {
         rig.frontWheel.eulerAngles.x = SCNFloat(wheelAngle)
         rig.rearWheel.eulerAngles.x = SCNFloat(wheelAngle)
-        rig.crankPivot.eulerAngles.x = SCNFloat(-crankAngle)
+        // Crank rotates forward at top (matching forward pedal stroke)
+        rig.crankPivot.eulerAngles.x = SCNFloat(crankAngle)
 
-        // Hip position lifts forward & upward when standing out of the saddle
-        let hipY = 0.93 + standFactor * 0.14 - aeroFactor * 0.03
-        let hipZ = 0.24 - standFactor * 0.11 - aeroFactor * 0.04
+        // Hip lifts forward & up when standing out of the saddle
+        let hipY = 0.94 + standFactor * 0.13 - aeroFactor * 0.03
+        let hipZ = 0.25 - standFactor * 0.10 - aeroFactor * 0.04
 
         let climbIntensity = max(0.0, min(1.0, (gradePercent - 2.5) / 5.0))
-        let swayRoll = sin(crankAngle) * (0.055 * climbIntensity + 0.135 * standFactor)
+        let swayRoll = sin(crankAngle) * (0.04 * climbIntensity + 0.11 * standFactor)
         let bikePitch = atan(max(-0.18, min(0.32, gradePercent / 100.0 * 3.0)))
         rig.root.eulerAngles = SCNVector3(SCNFloat(bikePitch), SCNFloat(0), SCNFloat(swayRoll))
 
-        // Torso lean & counter-head tilt so rider always looks forward down the road!
+        // Natural cycling torso lean (negative X leans +Y torso forward toward -Z handlebars)
         let torsoLean: Double
         if !riding {
-            torsoLean = -0.34
+            torsoLean = -0.66
         } else {
-            torsoLean = -0.62 - climbIntensity * 0.08 - aeroFactor * 0.36 + standFactor * 0.08
+            torsoLean = -0.72 - climbIntensity * 0.06 - aeroFactor * 0.30 + standFactor * 0.06
         }
         rig.upperBody.position = SCNVector3(SCNFloat(0), SCNFloat(hipY), SCNFloat(hipZ))
-        rig.upperBody.eulerAngles = SCNVector3(SCNFloat(torsoLean), SCNFloat(0), SCNFloat(-swayRoll * 0.35))
-        rig.headPivot.eulerAngles = SCNVector3(SCNFloat(-torsoLean * 0.68), SCNFloat(0), SCNFloat(0))
+        rig.upperBody.eulerAngles = SCNVector3(SCNFloat(torsoLean), SCNFloat(0), SCNFloat(-swayRoll * 0.30))
+        // Counter-pitch head upward (+X) so rider always looks ahead down the road
+        rig.headPivot.eulerAngles = SCNVector3(SCNFloat(-torsoLean * 0.72), SCNFloat(0), SCNFloat(0))
 
-        // Arms stay pitched forward toward the handlebars
-        let armPitch = 0.72 + aeroFactor * 0.25 - standFactor * 0.10
-        rig.leftArmPivot.eulerAngles = SCNVector3(SCNFloat(armPitch), SCNFloat(0), SCNFloat(0.06))
-        rig.rightArmPivot.eulerAngles = SCNVector3(SCNFloat(armPitch), SCNFloat(0), SCNFloat(-0.06))
+        // Exact world shoulder position in rig.root coordinates (for gap-free 2-link arm IK!)
+        // In upperBody space, shoulder is at (sideX, torsoLength, 0); rotating +Y by torsoLean (<0) moves it forward (-Z):
+        let shoulderY = hipY + rig.torsoLength * cos(torsoLean)
+        let shoulderZ = hipZ + rig.torsoLength * sin(torsoLean)
 
-        // Exact 2-link planar Inverse Kinematics in (Y, Z) plane keeping shoes locked on pedals!
+        func updateArmIK(sideX: Double, shoulderPivot: SCNNode, elbowPivot: SCNNode) {
+            shoulderPivot.position = SCNVector3(SCNFloat(sideX), SCNFloat(shoulderY), SCNFloat(shoulderZ))
+            let targetY = rig.hoodPosition.y - aeroFactor * 0.08
+            let targetZ = rig.hoodPosition.z - aeroFactor * 0.02
+
+            let dy = targetY - shoulderY
+            let dz = targetZ - shoulderZ
+            let l1 = rig.upperArmLength
+            let l2 = rig.forearmLength
+            let dist = max(0.16, min(l1 + l2 - 0.01, sqrt(dy * dy + dz * dz)))
+
+            let cosElbow = max(-1.0, min(1.0, (l1 * l1 + l2 * l2 - dist * dist) / (2.0 * l1 * l2)))
+            let elbowBend = Double.pi - acos(cosElbow) // > 0 bends forearm forward (-Z) toward hoods
+
+            let cosShoulderOffset = max(-1.0, min(1.0, (l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)))
+            let shoulderOffset = acos(cosShoulderOffset)
+
+            // Angle from straight down (-Y) toward forward (-Z): positive = forward
+            let targetAngleFromDown = atan2(-dz, -dy)
+            // Elbow sits naturally slightly BELOW/BEHIND the shoulder-to-hood line:
+            let upperArmAngle = targetAngleFromDown - shoulderOffset
+
+            // Positive X rotation swings -Y forward (-Z)
+            shoulderPivot.eulerAngles = SCNVector3(SCNFloat(upperArmAngle), SCNFloat(0), SCNFloat(0))
+            elbowPivot.eulerAngles = SCNVector3(SCNFloat(elbowBend), SCNFloat(0), SCNFloat(0))
+        }
+        updateArmIK(sideX: -0.20, shoulderPivot: rig.leftShoulderPivot, elbowPivot: rig.leftElbowPivot)
+        updateArmIK(sideX: 0.20, shoulderPivot: rig.rightShoulderPivot, elbowPivot: rig.rightElbowPivot)
+
+        // Exact 2-link planar Leg IK in rig.root (Y, Z) plane — knees ALWAYS point forward (-Z) and shoes stay locked on pedals!
         func updateLegIK(sideX: Double, phase: Double, thighPivot: SCNNode, calfPivot: SCNNode, footNode: SCNNode) {
-            thighPivot.position = SCNVector3(SCNFloat(sideX), SCNFloat(hipY - 0.02), SCNFloat(hipZ - 0.02))
+            let hipAnchorY = hipY - 0.02
+            let hipAnchorZ = hipZ - 0.02
+            thighPivot.position = SCNVector3(SCNFloat(sideX), SCNFloat(hipAnchorY), SCNFloat(hipAnchorZ))
+
+            // Pedal coordinates match rig.crankPivot rotated by +crankAngle around +X
             let pedalY = rig.bbPosition.y - cos(phase) * rig.crankRadius
             let pedalZ = rig.bbPosition.z - sin(phase) * rig.crankRadius
 
-            let dy = pedalY - (hipY - 0.02)
-            let dz = pedalZ - (hipZ - 0.02)
+            let dy = pedalY - hipAnchorY
+            let dz = pedalZ - hipAnchorZ
             let l1 = rig.thighLength
             let l2 = rig.calfLength
-            let dist = max(0.18, min(l1 + l2 - 0.015, sqrt(dy * dy + dz * dz)))
+            let dist = max(0.22, min(l1 + l2 - 0.015, sqrt(dy * dy + dz * dz)))
 
-            // Law of cosines for knee bend angle (knee bends forward = -Z)
             let cosKnee = max(-1.0, min(1.0, (l1 * l1 + l2 * l2 - dist * dist) / (2.0 * l1 * l2)))
-            let kneeInterior = acos(cosKnee)
-            let calfBend = Double.pi - kneeInterior // positive = bends backward from straight thigh
+            let calfBend = Double.pi - acos(cosKnee) // > 0
 
             let cosHipOffset = max(-1.0, min(1.0, (l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)))
             let hipOffset = acos(cosHipOffset)
-            // Angle from -Y (straight down) toward -Z (forward)
+
+            // Angle from straight down (-Y) toward forward (-Z)
             let targetAngleFromDown = atan2(-dz, -dy)
+            // Knee points FORWARD (-Z), so thigh angle is MORE positive than straight line to pedal!
             let thighForwardAngle = targetAngleFromDown + hipOffset
 
-            // In SceneKit, positive X rotation swings -Y toward +Z, so negative X swings -Y forward (-Z)
-            thighPivot.eulerAngles = SCNVector3(SCNFloat(-thighForwardAngle), SCNFloat(0), SCNFloat(0))
-            calfPivot.eulerAngles = SCNVector3(SCNFloat(calfBend), SCNFloat(0), SCNFloat(0))
-            // Keep cycling shoe roughly horizontal with subtle ankling
-            footNode.eulerAngles = SCNVector3(SCNFloat(thighForwardAngle - calfBend - 0.10), SCNFloat(0), SCNFloat(0))
+            // Positive X swings -Y forward (-Z); negative X bends calf backward (+Z) to the pedal!
+            thighPivot.eulerAngles = SCNVector3(SCNFloat(thighForwardAngle), SCNFloat(0), SCNFloat(0))
+            calfPivot.eulerAngles = SCNVector3(SCNFloat(-calfBend), SCNFloat(0), SCNFloat(0))
+            // Keep cycling shoe horizontal on the pedal
+            footNode.eulerAngles = SCNVector3(SCNFloat(-(thighForwardAngle - calfBend) + 0.08), SCNFloat(0), SCNFloat(0))
         }
 
         updateLegIK(sideX: -0.125, phase: crankAngle, thighPivot: rig.leftThighPivot, calfPivot: rig.leftCalfPivot, footNode: rig.leftFootNode)

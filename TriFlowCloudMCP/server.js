@@ -1129,6 +1129,144 @@ app.post('/api/web/undo', requireFirebaseUser, async (req, res) => {
   res.status(result.ok ? 200 : 400).json(result.payload);
 });
 
+// MARK: - Natural AI Coach Voice TTS (Google Cloud Chirp 3 HD + Neural2 Fallback)
+
+const COACH_VOICES = {
+  maya: { primary: 'en-US-Chirp3-HD-Aoede', fallback: 'en-US-Neural2-F', languageCode: 'en-US' },
+  alex: { primary: 'en-US-Chirp3-HD-Fenrir', fallback: 'en-US-Neural2-D', languageCode: 'en-US' },
+  sam: { primary: 'en-US-Chirp3-HD-Leda', fallback: 'en-US-Neural2-C', languageCode: 'en-US' },
+  marcus: { primary: 'en-US-Chirp3-HD-Puck', fallback: 'en-US-Neural2-J', languageCode: 'en-US' }
+};
+
+const ttsAudioCache = new Map();
+const TTS_CACHE_MAX_ITEMS = 250;
+const ttsRateBuckets = new Map();
+let cachedGcpAccessToken = null;
+let cachedGcpTokenExpiresAt = 0;
+
+async function getGcpAccessToken() {
+  const now = Date.now();
+  if (cachedGcpAccessToken && now < cachedGcpTokenExpiresAt - 60_000) {
+    return cachedGcpAccessToken;
+  }
+  const resp = await fetch(
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+    { headers: { 'Metadata-Flavor': 'Google' } }
+  );
+  if (!resp.ok) {
+    throw new Error(`Metadata token error (${resp.status})`);
+  }
+  const data = await resp.json();
+  cachedGcpAccessToken = data.access_token;
+  cachedGcpTokenExpiresAt = now + Number(data.expires_in || 3000) * 1000;
+  return cachedGcpAccessToken;
+}
+
+async function synthesizeGoogleTTS(text, voiceName, languageCode, accessToken) {
+  const isChirp = voiceName.includes('Chirp');
+  const audioConfig = isChirp
+    ? { audioEncoding: 'MP3' }
+    : { audioEncoding: 'MP3', speakingRate: 1.02 };
+
+  const resp = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'x-goog-user-project': firebaseConfig.projectId
+    },
+    body: JSON.stringify({
+      input: { text },
+      voice: { languageCode, name: voiceName },
+      audioConfig
+    })
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`TTS HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+  }
+  const json = await resp.json();
+  if (!json.audioContent) {
+    throw new Error('Empty audioContent from Cloud TTS');
+  }
+  return Buffer.from(json.audioContent, 'base64');
+}
+
+function checkTtsRateLimit(ip) {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const maxPerMin = 45;
+  const entry = ttsRateBuckets.get(ip) || { count: 0, resetAt: now + windowMs };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + windowMs;
+  }
+  entry.count += 1;
+  ttsRateBuckets.set(ip, entry);
+  if (ttsRateBuckets.size > 2000) {
+    for (const [k, v] of ttsRateBuckets.entries()) {
+      if (now > v.resetAt) ttsRateBuckets.delete(k);
+    }
+  }
+  return entry.count <= maxPerMin;
+}
+
+app.post('/api/v1/tts', async (req, res) => {
+  try {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    if (!checkTtsRateLimit(ip)) {
+      return res.status(429).json({ error: 'Rate limit exceeded. Try again shortly.' });
+    }
+
+    const rawText = String(req.body?.text || '').replace(/\s+/g, ' ').trim();
+    if (!rawText) {
+      return res.status(400).json({ error: 'Missing text' });
+    }
+    const text = rawText.slice(0, 320);
+    const requestedVoice = String(req.body?.voice || 'maya').trim().toLowerCase();
+    const spec = COACH_VOICES[requestedVoice] || COACH_VOICES.maya;
+    const cacheKey = `${requestedVoice}:${text}`;
+
+    const cached = ttsAudioCache.get(cacheKey);
+    if (cached) {
+      ttsAudioCache.delete(cacheKey);
+      ttsAudioCache.set(cacheKey, cached);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=2592000');
+      res.setHeader('X-TriFlow-Voice', cached.voiceUsed);
+      res.setHeader('X-TriFlow-Cache', 'HIT');
+      return res.send(cached.buffer);
+    }
+
+    const accessToken = await getGcpAccessToken();
+    let buffer;
+    let voiceUsed = spec.primary;
+    try {
+      buffer = await synthesizeGoogleTTS(text, spec.primary, spec.languageCode, accessToken);
+    } catch (primaryErr) {
+      console.warn(`Primary TTS voice ${spec.primary} failed, falling back to ${spec.fallback}:`, primaryErr.message);
+      voiceUsed = spec.fallback;
+      buffer = await synthesizeGoogleTTS(text, spec.fallback, spec.languageCode, accessToken);
+    }
+
+    if (ttsAudioCache.size >= TTS_CACHE_MAX_ITEMS) {
+      const oldestKey = ttsAudioCache.keys().next().value;
+      if (oldestKey) ttsAudioCache.delete(oldestKey);
+    }
+    ttsAudioCache.set(cacheKey, { buffer, voiceUsed });
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=2592000');
+    res.setHeader('X-TriFlow-Voice', voiceUsed);
+    res.setHeader('X-TriFlow-Cache', 'MISS');
+    return res.send(buffer);
+  } catch (err) {
+    console.error('TTS error:', err);
+    return res.status(502).json({ error: 'Voice synthesis temporarily unavailable.' });
+  }
+});
+
 // SPA fallback
 app.get('*', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));

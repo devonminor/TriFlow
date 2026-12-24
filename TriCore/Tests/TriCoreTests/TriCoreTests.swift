@@ -740,16 +740,24 @@ final class TriCoreTests: XCTestCase {
         restored.discardRide()
         XCTAssertNil(restored.recoverableCheckpoint)
 
-        // 6. Spoken text cue formatting & AthleteSettings backward-compatible toggle
+        // 6. Spoken text cue formatting & AthleteSettings backward-compatible AI Coach voice
         let cue1 = RouteCue(distanceMeters: 500, title: "Battle Pass Hill", message: "Steady 5% climb ahead")
         XCTAssertEqual(cue1.spokenText, "Battle Pass Hill. Steady 5% climb ahead")
         let cue2 = RouteCue(distanceMeters: 1000, title: "Grand Army Plaza", message: "Grand Army Plaza")
         XCTAssertEqual(cue2.spokenText, "Grand Army Plaza")
         let defaultSettings = AthleteSettings()
         XCTAssertTrue(defaultSettings.spokenTextCuesEnabled)
+        XCTAssertEqual(defaultSettings.coachVoiceStyle, .coachMaya)
+        XCTAssertTrue(CoachVoiceStyle.coachMaya.usesCloudNeuralVoice)
+        XCTAssertFalse(CoachVoiceStyle.deviceOffline.usesCloudNeuralVoice)
         let legacyDecoded = try JSONDecoder().decode(AthleteSettings.self, from: Data(#"{"ftpWatts":196}"#.utf8))
         XCTAssertTrue(legacyDecoded.spokenTextCuesEnabled)
+        XCTAssertEqual(legacyDecoded.coachVoiceStyle, .coachMaya)
         XCTAssertEqual(legacyDecoded.ftpWatts, 196)
+        let customVoiceSettings = AthleteSettings(coachVoiceStyle: .coachAlex)
+        let reencoded = try JSONEncoder().encode(customVoiceSettings)
+        let redecoded = try JSONDecoder().decode(AthleteSettings.self, from: reencoded)
+        XCTAssertEqual(redecoded.coachVoiceStyle, .coachAlex)
     }
 }
 

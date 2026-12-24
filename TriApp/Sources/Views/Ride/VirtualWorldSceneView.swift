@@ -444,6 +444,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private var targetCadenceRPM: Double = 0
     private var targetGradePercent: Double = 0
     private var targetDistanceMeters: Double = 0
+    private var targetDistanceTimestamp: TimeInterval = 0
     private var targetPowerWatts: Int = 0
     private var targetFTPWatts: Int = 220
     private var targetIsRiding: Bool = false
@@ -455,14 +456,19 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private var pendingCameraMode: VirtualCameraMode = .motoChase
     private var pendingLightingMode: VirtualLightingMode = .daylight
     private var pendingShowPacers: Bool = true
+    private var routeVersion: Int = 0
 
     // Continuous 60 FPS interpolated state
     private var lastFrameTime: TimeInterval?
+    private var lastRenderedRouteVersion: Int = -1
     private var visualDistance: Double = 0
+    private var visualHeadingDegrees: Double = 0
+    private var hasVisualHeading: Bool = false
     private var smoothedSpeed: Double = 0
     private var smoothedGrade: Double = 0
     private var smoothedCadence: Double = 0
     private var smoothedPowerRatio: Double = 0.65
+    private var smoothedRiderYaw: Double = 0
     private var standFactor: Double = 0
     private var aeroFactor: Double = 0
     private var crankAngle: Double = 0
@@ -473,6 +479,9 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private var roadsideZOffset: Double = -26.0
     private var broadcastShotIndex: Int = 0
     private var broadcastShotElapsed: Double = 0
+    private var lastCameraCutKey: String = ""
+    private var smoothedCamPos: SCNVector3?
+    private var smoothedCamLookAt: SCNVector3?
     private var pacersSeeded: Bool = false
     private var roadSegmentLength: Double = 6.0
     private let segmentCount: Int = 44
@@ -565,6 +574,9 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     ) {
         lock.lock()
         let routeChanged = (activeRoute.id != route.id)
+        if routeChanged {
+            routeVersion += 1
+        }
         activeRoute = route
         if let scenery {
             activeScenery = scenery
@@ -575,7 +587,10 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         targetSpeedMPS = speedMPS
         targetCadenceRPM = cadenceRPM
         targetGradePercent = gradePercent
-        targetDistanceMeters = distanceMeters
+        if abs(distanceMeters - targetDistanceMeters) > 0.0001 || routeChanged {
+            targetDistanceMeters = distanceMeters
+            targetDistanceTimestamp = CACurrentMediaTime()
+        }
         targetPowerWatts = powerWatts
         targetFTPWatts = max(60, ftpWatts)
         targetZoneHex = zoneHex
@@ -670,10 +685,12 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let route = activeRoute
         let scenery = activeScenery
         let theme = pendingTheme
+        let rVer = routeVersion
         let tSpeed = targetIsRiding ? targetSpeedMPS : 0.0
         let tCadence = targetIsRiding ? targetCadenceRPM : 0.0
         let tGrade = targetGradePercent
         let tDist = targetDistanceMeters
+        let tDistStamp = targetDistanceTimestamp
         let tPower = targetPowerWatts
         let tFTP = targetFTPWatts
         let showGate = targetShowGate
@@ -686,6 +703,15 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let riding = targetIsRiding
         lock.unlock()
 
+        if lastRenderedRouteVersion != rVer {
+            lastRenderedRouteVersion = rVer
+            visualDistance = tDist
+            hasVisualHeading = false
+            pacersSeeded = false
+            smoothedCamPos = nil
+            smoothedCamLookAt = nil
+        }
+
         if currentTheme != theme {
             terrainMaterial.diffuse.contents = ProceduralWorldTextures.terrainDiffuse(for: theme)
             rockMaterial.diffuse.contents = ProceduralWorldTextures.rockDiffuse(for: theme)
@@ -696,23 +722,36 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         }
 
         // Smooth velocity, cadence, power ratio, and grade at 60 FPS
-        let alpha = min(1.0, dt * 6.0)
+        let alpha = min(1.0, dt * 5.0)
         smoothedSpeed += (tSpeed - smoothedSpeed) * alpha
         smoothedCadence += (tCadence - smoothedCadence) * alpha
-        smoothedGrade += (tGrade - smoothedGrade) * min(1.0, dt * 3.5)
+        smoothedGrade += (tGrade - smoothedGrade) * min(1.0, dt * 3.0)
         let powerRatio = Double(tPower) / Double(max(60, tFTP))
-        smoothedPowerRatio += (powerRatio - smoothedPowerRatio) * min(1.0, dt * 4.0)
+        smoothedPowerRatio += (powerRatio - smoothedPowerRatio) * min(1.0, dt * 3.5)
 
+        // Monotonic forward-only 60 FPS distance interpolation:
+        // Telemetry arrives at ~1 Hz, so extrapolate expected continuous position from
+        // `targetDistanceTimestamp` and gently bias forward velocity — NEVER pull backward.
         if riding {
-            visualDistance += smoothedSpeed * dt
-            let drift = tDist - visualDistance
-            if abs(drift) > 40.0 {
+            let now = CACurrentMediaTime()
+            let elapsedSinceTick = (tDistStamp > 0) ? max(0.0, min(1.5, now - tDistStamp)) : 0.0
+            let expectedDist = tDist + smoothedSpeed * elapsedSinceTick
+            let distErr = expectedDist - visualDistance
+            if abs(distErr) > 45.0 {
                 visualDistance = tDist
             } else {
-                visualDistance += drift * min(1.0, dt * 1.8)
+                let maxSlowdown = smoothedSpeed * 0.25
+                let maxBoost = max(0.4, smoothedSpeed * 0.35)
+                let speedAdjust = max(-maxSlowdown, min(maxBoost, distErr * 0.65))
+                let forwardSpeed = max(0.0, smoothedSpeed + speedAdjust)
+                visualDistance += forwardSpeed * dt
             }
         } else {
-            visualDistance = tDist
+            if abs(tDist - visualDistance) > 2.0 {
+                visualDistance = tDist
+            } else {
+                visualDistance += (tDist - visualDistance) * min(1.0, dt * 4.0)
+            }
         }
 
         // Animate shimmering water UV ripples & roadside spectator cheering
@@ -778,6 +817,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         }
     }
 
+    private func smoothedElevation(route: RouteCourse, at distance: Double) -> Double {
+        let d = max(0.0, distance)
+        let ePrev = route.point(atDistance: max(0.0, d - 4.0)).elevationMeters
+        let eMid = route.point(atDistance: d).elevationMeters
+        let eNext = route.point(atDistance: d + 4.0).elevationMeters
+        return (ePrev + 2.0 * eMid + eNext) * 0.25
+    }
+
     private func updateContouredWorld(
         route: RouteCourse,
         scenery: OSMCorridorScenery?,
@@ -792,15 +839,30 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         lightingMode: VirtualLightingMode,
         showPacers: Bool
     ) {
-        let riderPoint = route.point(atDistance: baseDistance)
-        let baseElev = riderPoint.elevationMeters
-        let baseHeading = riderPoint.headingDegrees
+        let baseElev = smoothedElevation(route: route, at: baseDistance)
+
+        // Continuously smooth rider heading across GPX vertices using shortest wrapped angle
+        let rawHeading = route.point(atDistance: max(0.0, baseDistance + 4.0)).headingDegrees
+        if !hasVisualHeading {
+            visualHeadingDegrees = rawHeading
+            hasVisualHeading = true
+        } else {
+            var headingDiff = rawHeading - visualHeadingDegrees
+            while headingDiff > 180 { headingDiff -= 360 }
+            while headingDiff < -180 { headingDiff += 360 }
+            visualHeadingDegrees += headingDiff * min(1.0, dt * 4.5)
+            if visualHeadingDegrees >= 360 { visualHeadingDegrees -= 360 }
+            if visualHeadingDegrees < 0 { visualHeadingDegrees += 360 }
+        }
+        let baseHeading = visualHeadingDegrees
 
         let elevExaggeration = 3.0
-        let subOffset = baseDistance.truncatingRemainder(dividingBy: roadSegmentLength)
+        var subOffset = baseDistance.truncatingRemainder(dividingBy: roadSegmentLength)
+        if subOffset < 0 { subOffset += roadSegmentLength }
         let baseSegmentIndex = Int(floor(baseDistance / roadSegmentLength))
 
         var lateralX = 0.0
+        var prevCurveRad = 0.0
         var spinePoints: [(z: Double, x: Double, y: Double, pitch: Double, yaw: Double)] = []
         spinePoints.reserveCapacity(segmentCount)
 
@@ -809,7 +871,6 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         for i in 0..<segmentCount {
             let distAlong = baseDistance + Double(i) * roadSegmentLength - subOffset
             let pt = route.point(atDistance: max(0, distAlong))
-            let nextPt = route.point(atDistance: max(0, distAlong + roadSegmentLength))
 
             var dHeading = pt.headingDegrees - baseHeading
             while dHeading > 180 { dHeading -= 360 }
@@ -817,14 +878,18 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             let curveRad = max(-0.55, min(0.55, dHeading * .pi / 180.0 * 0.45))
 
             let z = 2.0 - Double(i) * roadSegmentLength + subOffset
-            let y = (pt.elevationMeters - baseElev) * elevExaggeration
-            if i > 0 {
-                lateralX += sin(curveRad) * roadSegmentLength * 0.72
-            } else {
-                lateralX = 0
-            }
+            let y = (smoothedElevation(route: route, at: distAlong) - baseElev) * elevExaggeration
 
-            let nextY = (nextPt.elevationMeters - baseElev) * elevExaggeration
+            // Anchor x = 0 continuously at baseDistance (z = 2.0) rather than segment[0],
+            // eliminating the 6m lateral road snap whenever subOffset wraps from 6.0 -> 0.0!
+            if i == 0 {
+                lateralX = -sin(curveRad) * subOffset * 0.72
+            } else {
+                lateralX += sin(prevCurveRad) * roadSegmentLength * 0.72
+            }
+            prevCurveRad = curveRad
+
+            let nextY = (smoothedElevation(route: route, at: distAlong + roadSegmentLength) - baseElev) * elevExaggeration
             let segPitch = atan2(nextY - y, roadSegmentLength)
             let segYaw = -curveRad * 0.65
 
@@ -859,10 +924,10 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             seg.rightPost.isHidden = !showPost
             seg.streetLamp.isHidden = !(showStreetLamps && (worldIdx % 6 == 0))
 
-            // Gently vary outer hillside ridge height organically with world distance
-            let ridgeWave = sin(Double(worldIdx) * 0.22) * 2.4
-            seg.leftRidge.position.y = SCNFloat(1.8 + ridgeWave)
-            seg.rightRidge.position.y = SCNFloat(1.8 - ridgeWave * 0.8)
+            // Gently vary outer hillside ridge height smoothly with world distance
+            let ridgeWave = sin(Double(worldIdx) * 0.16) * 1.6
+            seg.leftRidge.position.y = SCNFloat(1.6 + ridgeWave)
+            seg.rightRidge.position.y = SCNFloat(1.6 - ridgeWave * 0.8)
 
             spinePoints.append((z: z, x: lateralX, y: y, pitch: segPitch, yaw: segYaw))
         }
@@ -870,8 +935,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         let maxSpineIdx = max(0, spinePoints.count - 1)
         func sampleRoadPose(aheadDist: Double) -> (x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {
             let clampedAhead = max(-8.0, min(Double(segmentCount - 2) * roadSegmentLength, aheadDist))
-            let pt = route.point(atDistance: max(0.0, baseDistance + clampedAhead))
-            let exactY = (pt.elevationMeters - baseElev) * elevExaggeration
+            let exactY = (smoothedElevation(route: route, at: baseDistance + clampedAhead) - baseElev) * elevExaggeration
             let exactIdx = max(0.0, min(Double(maxSpineIdx), (clampedAhead + subOffset) / roadSegmentLength))
             let i0 = Int(floor(exactIdx))
             let i1 = min(maxSpineIdx, i0 + 1)
@@ -883,10 +947,12 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             return (x, exactY, z, pitch, yaw)
         }
 
-        // Anchor hero cyclist smoothly on asphalt
+        // Anchor hero cyclist smoothly on asphalt with gentle curve-steering yaw
         let bikePose = sampleRoadPose(aheadDist: 5.8)
         let bikeY = bikePose.y
+        smoothedRiderYaw += (bikePose.yaw - smoothedRiderYaw) * min(1.0, dt * 6.0)
         playerRig.root.position = SCNVector3(SCNFloat(bikePose.x), SCNFloat(bikeY + 0.04), SCNFloat(-3.8))
+        playerRig.root.eulerAngles.y = SCNFloat(smoothedRiderYaw)
 
         // Keep sky dome centered on rider height so horizon stays natural even on massive mountain climbs
         skyDomeNode.position = SCNVector3(SCNFloat(bikePose.x), SCNFloat(bikeY), SCNFloat(-4.0))
@@ -1131,75 +1197,102 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         bikeY: Double,
         riderPitch: Double
     ) {
+        let cutKey: String
+        let desiredPos: SCNVector3
+        let desiredLookAt: SCNVector3
+
         if !riding && mode == .autoBroadcast {
-            orbitPhase += dt * 0.24
+            orbitPhase += dt * 0.22
             let angle = 0.42 + sin(orbitPhase) * 0.45
-            let radius = 6.4
+            let radius = 6.2
             let cx = bikeX + sin(angle) * radius
             let cz = -3.8 + cos(angle) * radius
-            let cy = bikeY + 1.65
-            cameraNode.position = SCNVector3(SCNFloat(cx), SCNFloat(cy), SCNFloat(cz))
-            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.85), SCNFloat(-4.2)))
-            return
-        }
-
-        let effectiveMode: VirtualCameraMode
-        if mode == .autoBroadcast {
-            let sequence: [(mode: VirtualCameraMode, duration: Double)] = [
-                (.motoChase, 9.0),
-                (.helicopter, 6.0),
-                (.lowWheel, 5.0),
-                (.frontQuarter, 5.0),
-                (.roadside, 5.0)
-            ]
-            broadcastShotElapsed += dt
-            let currentDur = sequence[broadcastShotIndex % sequence.count].duration
-            if broadcastShotElapsed >= currentDur {
-                broadcastShotElapsed = 0
-                broadcastShotIndex = (broadcastShotIndex + 1) % sequence.count
-                if sequence[broadcastShotIndex].mode == .roadside {
-                    roadsideZOffset = -30.0
-                }
-            }
-            effectiveMode = sequence[broadcastShotIndex].mode
+            let cy = bikeY + 1.55
+            cutKey = "idleOrbit"
+            desiredPos = SCNVector3(SCNFloat(cx), SCNFloat(cy), SCNFloat(cz))
+            desiredLookAt = SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.55), SCNFloat(-4.2))
         } else {
-            effectiveMode = mode
+            let effectiveMode: VirtualCameraMode
+            if mode == .autoBroadcast {
+                let sequence: [(mode: VirtualCameraMode, duration: Double)] = [
+                    (.motoChase, 9.0),
+                    (.helicopter, 6.0),
+                    (.lowWheel, 5.0),
+                    (.frontQuarter, 5.0),
+                    (.roadside, 5.0)
+                ]
+                broadcastShotElapsed += dt
+                let currentDur = sequence[broadcastShotIndex % sequence.count].duration
+                if broadcastShotElapsed >= currentDur {
+                    broadcastShotElapsed = 0
+                    broadcastShotIndex = (broadcastShotIndex + 1) % sequence.count
+                    if sequence[broadcastShotIndex].mode == .roadside {
+                        roadsideZOffset = -30.0
+                    }
+                }
+                effectiveMode = sequence[broadcastShotIndex].mode
+            } else {
+                effectiveMode = mode
+            }
+
+            cutKey = effectiveMode.rawValue
+
+            switch effectiveMode {
+            case .motoChase, .autoBroadcast:
+                let camHeight = bikeY + 1.72 - riderPitch * 0.35
+                desiredPos = SCNVector3(SCNFloat(bikeX), SCNFloat(camHeight), SCNFloat(3.5))
+                // Aim slightly lower than the bike's torso so the rider sits cleanly above the bottom telemetry HUD
+                desiredLookAt = SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.20 + riderPitch * 1.6), SCNFloat(-5.4))
+
+            case .helicopter:
+                // Frame cyclist in the upper-middle of the screen so the bottom HUD never blocks the avatar
+                desiredPos = SCNVector3(SCNFloat(bikeX + 5.8), SCNFloat(bikeY + 6.9), SCNFloat(4.2))
+                desiredLookAt = SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY - 1.05), SCNFloat(-4.8))
+
+            case .lowWheel:
+                desiredPos = SCNVector3(SCNFloat(bikeX - 1.65), SCNFloat(bikeY + 0.68), SCNFloat(-0.9))
+                desiredLookAt = SCNVector3(SCNFloat(bikeX + 0.12), SCNFloat(bikeY + 0.45), SCNFloat(-6.2))
+
+            case .frontQuarter:
+                desiredPos = SCNVector3(SCNFloat(bikeX + 2.4), SCNFloat(bikeY + 1.42), SCNFloat(-8.4))
+                desiredLookAt = SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.42), SCNFloat(-3.8))
+
+            case .roadside:
+                if riding {
+                    roadsideZOffset += max(4.0, smoothedSpeed) * dt
+                    if roadsideZOffset > 7.5 {
+                        roadsideZOffset = -32.0
+                    }
+                } else {
+                    roadsideZOffset = -10.0
+                }
+                desiredPos = SCNVector3(SCNFloat(bikeX + 4.4), SCNFloat(bikeY + 1.38), SCNFloat(roadsideZOffset))
+                desiredLookAt = SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.50), SCNFloat(-3.8))
+            }
         }
 
-        switch effectiveMode {
-        case .motoChase, .autoBroadcast:
-            let camHeight = bikeY + 1.58 - riderPitch * 0.45
-            let camPitch = -0.23 + riderPitch * 0.18
-            cameraNode.position = SCNVector3(SCNFloat(bikeX), SCNFloat(camHeight), SCNFloat(3.8))
-            cameraNode.eulerAngles = SCNVector3(SCNFloat(camPitch), SCNFloat(0), SCNFloat(0))
+        // Crisp TV cut on mode switch; silky exponential damping within the same camera angle
+        if lastCameraCutKey != cutKey || smoothedCamPos == nil || smoothedCamLookAt == nil {
+            lastCameraCutKey = cutKey
+            smoothedCamPos = desiredPos
+            smoothedCamLookAt = desiredLookAt
+        } else if let prevPos = smoothedCamPos, let prevLook = smoothedCamLookAt {
+            let camAlpha = SCNFloat(min(1.0, dt * 8.5))
+            smoothedCamPos = SCNVector3(
+                prevPos.x + (desiredPos.x - prevPos.x) * camAlpha,
+                prevPos.y + (desiredPos.y - prevPos.y) * camAlpha,
+                prevPos.z + (desiredPos.z - prevPos.z) * camAlpha
+            )
+            smoothedCamLookAt = SCNVector3(
+                prevLook.x + (desiredLookAt.x - prevLook.x) * camAlpha,
+                prevLook.y + (desiredLookAt.y - prevLook.y) * camAlpha,
+                prevLook.z + (desiredLookAt.z - prevLook.z) * camAlpha
+            )
+        }
 
-        case .helicopter:
-            let camPos = SCNVector3(SCNFloat(bikeX + 6.8), SCNFloat(bikeY + 9.4), SCNFloat(7.6))
-            cameraNode.position = camPos
-            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 1.0), SCNFloat(-14.0)))
-
-        case .lowWheel:
-            let camPos = SCNVector3(SCNFloat(bikeX - 1.55), SCNFloat(bikeY + 0.62), SCNFloat(-1.1))
-            cameraNode.position = camPos
-            cameraNode.look(at: SCNVector3(SCNFloat(bikeX + 0.15), SCNFloat(bikeY + 0.95), SCNFloat(-8.5)))
-
-        case .frontQuarter:
-            let camPos = SCNVector3(SCNFloat(bikeX + 2.3), SCNFloat(bikeY + 1.45), SCNFloat(-8.2))
-            cameraNode.position = camPos
-            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.92), SCNFloat(-3.8)))
-
-        case .roadside:
-            if riding {
-                roadsideZOffset += max(4.0, smoothedSpeed) * dt
-                if roadsideZOffset > 7.5 {
-                    roadsideZOffset = -32.0
-                }
-            } else {
-                roadsideZOffset = -10.0
-            }
-            let camPos = SCNVector3(SCNFloat(bikeX + 4.4), SCNFloat(bikeY + 1.35), SCNFloat(roadsideZOffset))
-            cameraNode.position = camPos
-            cameraNode.look(at: SCNVector3(SCNFloat(bikeX), SCNFloat(bikeY + 0.95), SCNFloat(-3.8)))
+        if let pos = smoothedCamPos, let look = smoothedCamLookAt {
+            cameraNode.position = pos
+            cameraNode.look(at: look)
         }
     }
 
@@ -1438,16 +1531,16 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             rightBank.position = SCNVector3(SCNFloat(38.1), SCNFloat(-0.28), SCNFloat(-roadSegmentLength / 2.0))
             root.addChildNode(rightBank)
 
-            // Outer sculpted rolling hillside ridges (adds real 3D landscape depth beyond the road!)
-            let ridgeGeo = SCNBox(width: 48.0, height: 8.5, length: CGFloat(roadSegmentLength + 1.0), chamferRadius: 1.5)
+            // Outer sculpted rolling hillside ridges (overlapping zero-chamfer slabs prevent segment seams)
+            let ridgeGeo = SCNBox(width: 48.0, height: 8.5, length: CGFloat(roadSegmentLength + 1.8), chamferRadius: 0)
             ridgeGeo.materials = [terrainMaterial]
             let leftRidge = SCNNode(geometry: ridgeGeo)
-            leftRidge.position = SCNVector3(SCNFloat(-78.0), SCNFloat(1.8), SCNFloat(-roadSegmentLength / 2.0))
+            leftRidge.position = SCNVector3(SCNFloat(-78.0), SCNFloat(1.6), SCNFloat(-roadSegmentLength / 2.0))
             leftRidge.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(-0.18))
             root.addChildNode(leftRidge)
 
             let rightRidge = SCNNode(geometry: ridgeGeo)
-            rightRidge.position = SCNVector3(SCNFloat(78.0), SCNFloat(1.8), SCNFloat(-roadSegmentLength / 2.0))
+            rightRidge.position = SCNVector3(SCNFloat(78.0), SCNFloat(1.6), SCNFloat(-roadSegmentLength / 2.0))
             rightRidge.eulerAngles = SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(0.18))
             root.addChildNode(rightRidge)
 

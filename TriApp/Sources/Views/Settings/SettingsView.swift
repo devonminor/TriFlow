@@ -135,6 +135,12 @@ public struct SettingsView: View {
                     }
                 }
                 if store.settings.spokenTextCuesEnabled {
+                    Picker("Coach Voice", selection: $store.settings.coachVoiceStyle) {
+                        ForEach(CoachVoiceStyle.allCases) { voice in
+                            Text(voice.displayName).tag(voice)
+                        }
+                    }
+
                     Button {
                         store.rideAudioService.speakPreview()
                     } label: {
@@ -143,7 +149,7 @@ public struct SettingsView: View {
                 }
                 Toggle("Ambient Wind Sound", isOn: $store.settings.rideAmbientAudioEnabled)
                 Toggle("AI Pacer Cyclists in Virtual World", isOn: $store.settings.showVirtualPacers)
-                Text("Spoken cues gently duck Spotify while talking and immediately restore your music afterward.")
+                Text("AI Coach voices use lifelike neural speech cached locally on your iPhone (with automatic offline fallback) and gently duck Spotify while speaking.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

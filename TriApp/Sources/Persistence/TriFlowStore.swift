@@ -21,6 +21,7 @@ public final class TriFlowStore: ObservableObject {
             rideEngine.settings = settings
             rideAudioService.isCuesEnabled = settings.rideAudioCuesEnabled
             rideAudioService.isSpokenCuesEnabled = settings.spokenTextCuesEnabled
+            rideAudioService.coachVoiceStyle = settings.coachVoiceStyle
             rideAudioService.volume = settings.rideAudioVolume
             rideAudioService.isAmbientEnabled = settings.rideAmbientAudioEnabled
             rideAudioService.preferredLanguageCode = settings.language.rawValue
@@ -146,6 +147,7 @@ public final class TriFlowStore: ObservableObject {
         let audio = RideAudioCueService()
         audio.isCuesEnabled = loadedSettings.rideAudioCuesEnabled
         audio.isSpokenCuesEnabled = loadedSettings.spokenTextCuesEnabled
+        audio.coachVoiceStyle = loadedSettings.coachVoiceStyle
         audio.volume = loadedSettings.rideAudioVolume
         audio.isAmbientEnabled = loadedSettings.rideAmbientAudioEnabled
         audio.preferredLanguageCode = loadedSettings.language.rawValue
