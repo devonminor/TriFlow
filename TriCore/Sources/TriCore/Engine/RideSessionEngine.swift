@@ -153,7 +153,7 @@ public final class RideSessionEngine: ObservableObject {
 
     public var latestWatchHeartRateBPM: Int?
 
-    public static var defaultRecoveryCheckpointURL: URL? {
+    nonisolated public static var defaultRecoveryCheckpointURL: URL? {
         guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
