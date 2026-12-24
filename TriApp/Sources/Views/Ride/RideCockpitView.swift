@@ -14,6 +14,7 @@ public struct RideCockpitView: View {
     @EnvironmentObject private var store: TriFlowStore
     @ObservedObject private var engine: RideSessionEngine
     @ObservedObject private var sensors: SensorManager
+    @ObservedObject private var osmScenery = OSMRouteSceneryService.shared
 
     @State private var showSensorSheet = false
     @State private var showQuickERGAlert = false
@@ -119,6 +120,9 @@ public struct RideCockpitView: View {
             .padding(.vertical, 10)
         }
         .preferredColorScheme(.dark)
+        .task(id: engine.activeRoute.id) {
+            _ = await osmScenery.loadScenery(for: engine.activeRoute)
+        }
         .onAppear {
             if store.spotifyService.isConnected {
                 store.spotifyService.startPolling()
@@ -228,6 +232,7 @@ public struct RideCockpitView: View {
                 cameraMode: virtualCameraMode,
                 lightingMode: virtualLightingMode,
                 showPacers: store.settings.showVirtualPacers,
+                scenery: osmScenery.activeScenery?.routeID == engine.activeRoute.id ? osmScenery.activeScenery : nil,
                 isRiding: engine.isRiding && !engine.isPaused
             )
             .overlay(
@@ -397,6 +402,28 @@ public struct RideCockpitView: View {
                 .buttonStyle(.plain)
 
                 rideAudioMenu
+
+                if engine.activeRoute.isRealWorldGPX {
+                    if osmScenery.isLoading {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("OSM 3D")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.82), in: Capsule())
+                        .foregroundStyle(.cyan)
+                    } else if let s = osmScenery.activeScenery, s.routeID == engine.activeRoute.id, s.isLiveOSM {
+                        Label("OSM \(s.buildings.count)B·\(s.lakes.count)L", systemImage: "building.2.fill")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(Color.cyan.opacity(0.22), in: Capsule())
+                            .foregroundStyle(.cyan)
+                    }
+                }
             }
         }
     }
