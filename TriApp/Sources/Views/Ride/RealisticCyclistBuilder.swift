@@ -403,7 +403,7 @@ public enum RealisticCyclistBuilder {
 
             let knee = SCNSphere(radius: 0.058)
             knee.materials = [skinMat]
-            calfPivot.addChildNode(knee)
+            calfPivot.addChildNode(SCNNode(geometry: knee))
 
             let calf = SCNCapsule(capRadius: 0.052, height: CGFloat(rig.calfLength))
             calf.materials = [skinMat]
