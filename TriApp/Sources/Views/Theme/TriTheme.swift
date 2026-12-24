@@ -61,6 +61,17 @@ public enum TriTheme {
         case .hiking: return Color(red: 0.06, green: 0.73, blue: 0.51)
         }
     }
+
+    public static func zoneColor(_ zone: PowerZone) -> Color {
+        switch zone {
+        case .recovery: return Color(red: 0.56, green: 0.64, blue: 0.72)
+        case .endurance: return Color(red: 0.20, green: 0.55, blue: 1.00)
+        case .tempo: return Color(red: 0.14, green: 0.80, blue: 0.48)
+        case .threshold: return Color(red: 1.00, green: 0.78, blue: 0.16)
+        case .vo2Max: return Color(red: 1.00, green: 0.46, blue: 0.16)
+        case .anaerobic: return Color(red: 1.00, green: 0.24, blue: 0.38)
+        }
+    }
 }
 
 /// Reusable elevated dark glass card container.
