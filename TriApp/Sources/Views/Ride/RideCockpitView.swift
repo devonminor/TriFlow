@@ -1169,242 +1169,15 @@ public struct RideCockpitView: View {
                 toggleQuickControlsDrawer()
             }
 
-            // Row 1: Primary Power (+ Zone & Target/Delta bar) + Dual Heart Rate (H10 vs Watch)
-            HStack(alignment: .center, spacing: 10) {
-                // Power block
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("\(displayedWatts)")
-                            .font(.system(size: 28, weight: .black, design: .rounded).monospacedDigit())
-                            .foregroundStyle(zoneColor(currentZone))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text("W")
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
-                        Text(currentZone.shortCode)
-                            .font(.system(size: 9, weight: .heavy))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(zoneColor(currentZone).opacity(0.24), in: Capsule())
-                            .foregroundStyle(zoneColor(currentZone))
-                        Spacer(minLength: 2)
-                    }
-
-                    if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
-                        let delta = displayedWatts - target
-                        let isOnTarget = abs(delta) <= 5
-                        let deltaColor: Color = isOnTarget
-                            ? TriTheme.runEmerald
-                            : (delta > 0 ? TriTheme.coralOrange : TriTheme.electricCyan)
-
-                        HStack(spacing: 4) {
-                            Text(engine.isERGRecoveryGuardActive ? "GRD \(target)W" : "TGT \(target)W")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
-                                .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .white.opacity(0.88))
-                                .lineLimit(1)
-                            Text(isOnTarget ? "ON" : (delta > 0 ? "+\(delta)W" : "\(delta)W"))
-                                .font(.system(size: 9, weight: .heavy, design: .rounded).monospacedDigit())
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(deltaColor.opacity(0.24), in: Capsule())
-                                .foregroundStyle(deltaColor)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        powerTargetAccuracyBar(actualWatts: displayedWatts, targetWatts: target)
-                    } else {
-                        Text("Free Ride • G\(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.orange)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.12))
-                    .frame(width: 1, height: 42)
-
-                // Heart Rate block
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Image(systemName: "heart.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.red)
-                        Text(engine.telemetry.chestHeartRateBPM.map(String.init) ?? "--")
-                            .font(.system(size: 28, weight: .black, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text("bpm")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                    }
-
-                    HStack(spacing: 4) {
-                        Text("H10")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        if let watchHR = engine.telemetry.watchHeartRateBPM {
-                            Text("• W \(watchHR)")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
-                                .foregroundStyle(.pink)
-                                .lineLimit(1)
-                        }
-                        if let delta = engine.telemetry.watchVsChestHeartRateDelta {
-                            Text(delta >= 0 ? "+\(delta)" : "\(delta)")
-                                .font(.system(size: 9, weight: .heavy).monospacedDigit())
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(abs(delta) <= 3 ? Color.green.opacity(0.24) : Color.orange.opacity(0.24), in: Capsule())
-                                .foregroundStyle(abs(delta) <= 3 ? .green : .orange)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            condensedPrimaryMetricsRow
 
             Divider().overlay(Color.white.opacity(0.10))
 
-            // Row 2: Inline 5-metric strip (CAD, SPEED, DIST, GRADE, TIME)
-            HStack(spacing: 0) {
-                condensedInlineStat(title: "CAD", value: "\(Int(engine.telemetry.cadenceRPM.rounded()))", unit: "rpm")
-                condensedInlineStat(
-                    title: "SPD",
-                    value: String(format: "%.1f", units.formatSpeed(metersPerSecond: engine.telemetry.speedMetersPerSecond)),
-                    unit: units.speedSymbol
-                )
-                condensedInlineStat(
-                    title: "DIST",
-                    value: String(format: "%.2f", units.formatDistance(meters: engine.telemetry.distanceMeters)),
-                    unit: units.distanceSymbol
-                )
-                condensedInlineStat(
-                    title: "GRD",
-                    value: String(format: "%+.1f%%", engine.telemetry.currentGradePercent),
-                    unit: ""
-                )
-                condensedInlineStat(title: "TIME", value: formatClock(engine.telemetry.elapsedSeconds), unit: "")
-            }
+            condensedSecondaryStatsRow
 
-            // Row 3: Slim 32pt dual-series live Power & HR sparkline (with yellow ERG target line)
-            Chart {
-                if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
-                    RuleMark(y: .value("Target", target))
-                        .foregroundStyle(Color.yellow.opacity(0.82))
-                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-                }
+            condensedLiveChartRow
 
-                ForEach(engine.recentSamples, id: \.elapsedSeconds) { sample in
-                    AreaMark(
-                        x: .value("Time", sample.elapsedSeconds),
-                        y: .value("Watts", sample.powerWatts)
-                    )
-                    .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
-
-                    LineMark(
-                        x: .value("Time", sample.elapsedSeconds),
-                        y: .value("Watts", sample.powerWatts),
-                        series: .value("Metric", "Power")
-                    )
-                    .foregroundStyle(.cyan)
-                    .lineStyle(StrokeStyle(lineWidth: 1.8))
-
-                    if let hr = sample.chestHeartRateBPM {
-                        LineMark(
-                            x: .value("Time", sample.elapsedSeconds),
-                            y: .value("HR", hr),
-                            series: .value("Metric", "HR")
-                        )
-                        .foregroundStyle(.red)
-                        .lineStyle(StrokeStyle(lineWidth: 1.4))
-                    }
-                }
-            }
-            .chartXScale(domain: liveChartXDomain)
-            .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
-            .frame(height: 30)
-
-            // Row 4: Single-row ERG/Free toggle + ±5W / Virtual Shift + Pause + Stop
-            HStack(spacing: 6) {
-                Button {
-                    let next: TrainerControlMode = (engine.controlMode == .erg) ? .freeRide : .erg
-                    engine.setControlMode(next)
-                } label: {
-                    Text(engine.controlMode == .erg ? "ERG" : "FREE")
-                        .font(.system(size: 11, weight: .black))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(
-                            engine.controlMode == .erg ? Color.cyan.opacity(0.24) : Color.orange.opacity(0.24),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(engine.controlMode == .erg ? Color.cyan.opacity(0.55) : Color.orange.opacity(0.55), lineWidth: 1)
-                        )
-                        .foregroundStyle(engine.controlMode == .erg ? .cyan : .orange)
-                }
-                .buttonStyle(.plain)
-
-                if engine.controlMode == .erg {
-                    condensedControlButton(title: "5W", systemImage: "minus") {
-                        engine.adjustTargetPower(deltaWatts: -5)
-                    }
-                    .keyboardShortcut(.downArrow, modifiers: [])
-
-                    condensedControlButton(title: "5W", systemImage: "plus") {
-                        engine.adjustTargetPower(deltaWatts: 5)
-                    }
-                    .keyboardShortcut(.upArrow, modifiers: [])
-                } else {
-                    condensedControlButton(title: "Down", systemImage: "chevron.down") {
-                        engine.shiftGear(delta: -1)
-                    }
-                    .keyboardShortcut("[", modifiers: [])
-
-                    Text("G\(engine.virtualGear)")
-                        .font(.caption.bold().monospacedDigit())
-                        .lineLimit(1)
-                        .frame(minWidth: 30)
-
-                    condensedControlButton(title: "Up", systemImage: "chevron.up") {
-                        engine.shiftGear(delta: 1)
-                    }
-                    .keyboardShortcut("]", modifiers: [])
-                }
-
-                Button {
-                    engine.togglePause()
-                } label: {
-                    Image(systemName: engine.isPaused ? "play.fill" : "pause.fill")
-                        .font(.caption.bold())
-                        .frame(width: 40, height: 34)
-                        .background(engine.isPaused ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.space, modifiers: [])
-
-                Button {
-                    if let completed = engine.finishRide() {
-                        store.pendingSummaryRide = completed
-                    }
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.caption.bold())
-                        .frame(width: 40, height: 34)
-                        .background(Color.red, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-            }
+            condensedControlsRow
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
@@ -1418,6 +1191,251 @@ public struct RideCockpitView: View {
                     }
                 }
         )
+    }
+
+    private var condensedPrimaryMetricsRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            condensedPowerBlock
+
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 1, height: 42)
+
+            condensedHeartRateBlock
+        }
+    }
+
+    private var condensedPowerBlock: some View {
+        let zCol = zoneColor(currentZone)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(displayedWatts)")
+                    .font(.system(size: 28, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(zCol)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text("W")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                Text(currentZone.shortCode)
+                    .font(.system(size: 9, weight: .heavy))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(zCol.opacity(0.24), in: Capsule())
+                    .foregroundStyle(zCol)
+                Spacer(minLength: 2)
+            }
+
+            if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                let delta = displayedWatts - target
+                let isOnTarget = abs(delta) <= 5
+                let deltaColor: Color = isOnTarget
+                    ? TriTheme.runEmerald
+                    : (delta > 0 ? TriTheme.coralOrange : TriTheme.electricCyan)
+
+                HStack(spacing: 4) {
+                    Text(engine.isERGRecoveryGuardActive ? "GRD \(target)W" : "TGT \(target)W")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(engine.isERGRecoveryGuardActive ? .yellow : .white.opacity(0.88))
+                        .lineLimit(1)
+                    Text(isOnTarget ? "ON" : (delta > 0 ? "+\(delta)W" : "\(delta)W"))
+                        .font(.system(size: 9, weight: .heavy, design: .rounded).monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(deltaColor.opacity(0.24), in: Capsule())
+                        .foregroundStyle(deltaColor)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                powerTargetAccuracyBar(actualWatts: displayedWatts, targetWatts: target)
+            } else {
+                Text("Free Ride • G\(engine.virtualGear)/\(store.settings.virtualShifting.totalGears)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var condensedHeartRateBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "heart.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                Text(engine.telemetry.chestHeartRateBPM.map(String.init) ?? "--")
+                    .font(.system(size: 28, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text("bpm")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 4) {
+                Text("H10")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                if let watchHR = engine.telemetry.watchHeartRateBPM {
+                    Text("• W \(watchHR)")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.pink)
+                        .lineLimit(1)
+                }
+                if let delta = engine.telemetry.watchVsChestHeartRateDelta {
+                    let isClose = abs(delta) <= 3
+                    Text(delta >= 0 ? "+\(delta)" : "\(delta)")
+                        .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background((isClose ? Color.green : Color.orange).opacity(0.24), in: Capsule())
+                        .foregroundStyle(isClose ? .green : .orange)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var condensedSecondaryStatsRow: some View {
+        HStack(spacing: 0) {
+            condensedInlineStat(title: "CAD", value: "\(Int(engine.telemetry.cadenceRPM.rounded()))", unit: "rpm")
+            condensedInlineStat(
+                title: "SPD",
+                value: String(format: "%.1f", units.formatSpeed(metersPerSecond: engine.telemetry.speedMetersPerSecond)),
+                unit: units.speedSymbol
+            )
+            condensedInlineStat(
+                title: "DIST",
+                value: String(format: "%.2f", units.formatDistance(meters: engine.telemetry.distanceMeters)),
+                unit: units.distanceSymbol
+            )
+            condensedInlineStat(
+                title: "GRD",
+                value: String(format: "%+.1f%%", engine.telemetry.currentGradePercent),
+                unit: ""
+            )
+            condensedInlineStat(title: "TIME", value: formatClock(engine.telemetry.elapsedSeconds), unit: "")
+        }
+    }
+
+    private var condensedLiveChartRow: some View {
+        Chart {
+            if let target = engine.telemetry.targetPowerWatts, engine.controlMode == .erg {
+                RuleMark(y: .value("Target", target))
+                    .foregroundStyle(Color.yellow.opacity(0.82))
+                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+            }
+
+            ForEach(engine.recentSamples, id: \.elapsedSeconds) { sample in
+                AreaMark(
+                    x: .value("Time", sample.elapsedSeconds),
+                    y: .value("Watts", sample.powerWatts)
+                )
+                .foregroundStyle(LinearGradient(colors: [.cyan.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+
+                LineMark(
+                    x: .value("Time", sample.elapsedSeconds),
+                    y: .value("Watts", sample.powerWatts),
+                    series: .value("Metric", "Power")
+                )
+                .foregroundStyle(.cyan)
+                .lineStyle(StrokeStyle(lineWidth: 1.8))
+
+                if let hr = sample.chestHeartRateBPM {
+                    LineMark(
+                        x: .value("Time", sample.elapsedSeconds),
+                        y: .value("HR", hr),
+                        series: .value("Metric", "HR")
+                    )
+                    .foregroundStyle(.red)
+                    .lineStyle(StrokeStyle(lineWidth: 1.4))
+                }
+            }
+        }
+        .chartXScale(domain: liveChartXDomain)
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .frame(height: 30)
+    }
+
+    private var condensedControlsRow: some View {
+        let isERG = (engine.controlMode == .erg)
+        let modeColor: Color = isERG ? .cyan : .orange
+        return HStack(spacing: 6) {
+            Button {
+                engine.setControlMode(isERG ? .freeRide : .erg)
+            } label: {
+                Text(isERG ? "ERG" : "FREE")
+                    .font(.system(size: 11, weight: .black))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(modeColor.opacity(0.24), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(modeColor.opacity(0.55), lineWidth: 1)
+                    )
+                    .foregroundStyle(modeColor)
+            }
+            .buttonStyle(.plain)
+
+            if isERG {
+                condensedControlButton(title: "5W", systemImage: "minus") {
+                    engine.adjustTargetPower(deltaWatts: -5)
+                }
+                .keyboardShortcut(.downArrow, modifiers: [])
+
+                condensedControlButton(title: "5W", systemImage: "plus") {
+                    engine.adjustTargetPower(deltaWatts: 5)
+                }
+                .keyboardShortcut(.upArrow, modifiers: [])
+            } else {
+                condensedControlButton(title: "Down", systemImage: "chevron.down") {
+                    engine.shiftGear(delta: -1)
+                }
+                .keyboardShortcut("[", modifiers: [])
+
+                Text("G\(engine.virtualGear)")
+                    .font(.caption.bold().monospacedDigit())
+                    .lineLimit(1)
+                    .frame(minWidth: 30)
+
+                condensedControlButton(title: "Up", systemImage: "chevron.up") {
+                    engine.shiftGear(delta: 1)
+                }
+                .keyboardShortcut("]", modifiers: [])
+            }
+
+            Button {
+                engine.togglePause()
+            } label: {
+                Image(systemName: engine.isPaused ? "play.fill" : "pause.fill")
+                    .font(.caption.bold())
+                    .frame(width: 40, height: 34)
+                    .background(engine.isPaused ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.space, modifiers: [])
+
+            Button {
+                if let completed = engine.finishRide() {
+                    store.pendingSummaryRide = completed
+                }
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.caption.bold())
+                    .frame(width: 40, height: 34)
+                    .background(Color.red, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func condensedInlineStat(title: String, value: String, unit: String) -> some View {
