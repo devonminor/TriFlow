@@ -31,7 +31,7 @@ public final class RideAudioCueService {
     }()
 
     public var ttsEndpointURL: URL = URL(string: "https://triflow-mcp-393294283768.us-east1.run.app/api/v1/tts")!
-    public var coachVoiceStyle: CoachVoiceStyle = .coachMaya
+    public var coachVoiceStyle: CoachVoiceStyle = .coachAlex
 
     public var isCuesEnabled: Bool = true
     public var isSpokenCuesEnabled: Bool = true {
@@ -114,9 +114,41 @@ public final class RideAudioCueService {
         }
     }
 
+    public static let coachSampleSentence = "Hey there! I'm your TriFlow coach—ready to keep your watts locked in and push you through every interval."
+
+    /// Plays the bundled sample audio clip for the requested coach voice immediately (0ms offline playback),
+    /// falling back to on-device speech for `.deviceOffline` or if a sample file is unavailable.
+    public func playCoachVoiceSample(for voice: CoachVoiceStyle? = nil) {
+        let selectedVoice = voice ?? coachVoiceStyle
+        stopSpeaking()
+
+        guard selectedVoice.usesCloudNeuralVoice else {
+            speakWithLocalAppleVoice(Self.coachSampleSentence)
+            return
+        }
+
+        let resourceName = "coach_\(selectedVoice.rawValue)"
+        let bundledURL = Bundle.main.url(forResource: resourceName, withExtension: "mp3")
+            ?? Bundle.main.url(forResource: resourceName, withExtension: "mp3", subdirectory: "CoachVoiceSamples")
+
+        if let bundledURL, let data = try? Data(contentsOf: bundledURL), playNeuralAudioData(data) {
+            return
+        }
+
+        // Graceful fallback to cloud TTS / local voice if bundle file is missing
+        let previousVoice = coachVoiceStyle
+        coachVoiceStyle = selectedVoice
+        speakText(Self.coachSampleSentence)
+        coachVoiceStyle = previousVoice
+    }
+
     /// Speaks a short sample phrase (used by the Settings "Test Voice Cue" button regardless of ride state).
-    public func speakPreview(_ text: String = "Settle into aero position. Smooth, steady cadence ahead.") {
-        speakText(text)
+    public func speakPreview(_ text: String? = nil) {
+        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            speakText(text)
+        } else {
+            playCoachVoiceSample(for: coachVoiceStyle)
+        }
     }
 
     /// Updates optional subtle wind ambience gain smoothly based on virtual riding speed.

@@ -118,8 +118,8 @@ public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
 
 /// Natural AI neural coach voices (served via TriFlow Cloud TTS & cached on-device) with local offline fallback.
 public enum CoachVoiceStyle: String, Codable, CaseIterable, Identifiable, Sendable {
-    case coachMaya = "maya"
     case coachAlex = "alex"
+    case coachMaya = "maya"
     case coachSam = "sam"
     case coachMarcus = "marcus"
     case deviceOffline = "device_offline"
@@ -473,7 +473,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         allowSimulatedTrainer: Bool = false,
         rideAudioCuesEnabled: Bool = true,
         spokenTextCuesEnabled: Bool = true,
-        coachVoiceStyle: CoachVoiceStyle = .coachMaya,
+        coachVoiceStyle: CoachVoiceStyle = .coachAlex,
         rideAudioVolume: Double = 0.70,
         rideAmbientAudioEnabled: Bool = false,
         showVirtualPacers: Bool = true

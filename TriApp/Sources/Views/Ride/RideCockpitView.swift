@@ -588,9 +588,18 @@ public struct RideCockpitView: View {
         return Menu {
             Toggle("Speak Text Cues", isOn: $store.settings.spokenTextCuesEnabled)
             if store.settings.spokenTextCuesEnabled {
-                Picker("Coach Voice", selection: $store.settings.coachVoiceStyle) {
+                Menu("Coach Voice: \(store.settings.coachVoiceStyle.shortName)") {
                     ForEach(CoachVoiceStyle.allCases) { voice in
-                        Text(voice.shortName).tag(voice)
+                        Button {
+                            store.settings.coachVoiceStyle = voice
+                            store.rideAudioService.playCoachVoiceSample(for: voice)
+                        } label: {
+                            if store.settings.coachVoiceStyle == voice {
+                                Label(voice.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(voice.displayName)
+                            }
+                        }
                     }
                 }
             }

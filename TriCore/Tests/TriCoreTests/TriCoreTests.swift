@@ -747,17 +747,17 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(cue2.spokenText, "Grand Army Plaza")
         let defaultSettings = AthleteSettings()
         XCTAssertTrue(defaultSettings.spokenTextCuesEnabled)
-        XCTAssertEqual(defaultSettings.coachVoiceStyle, .coachMaya)
-        XCTAssertTrue(CoachVoiceStyle.coachMaya.usesCloudNeuralVoice)
+        XCTAssertEqual(defaultSettings.coachVoiceStyle, .coachAlex)
+        XCTAssertTrue(CoachVoiceStyle.coachAlex.usesCloudNeuralVoice)
         XCTAssertFalse(CoachVoiceStyle.deviceOffline.usesCloudNeuralVoice)
         let legacyDecoded = try JSONDecoder().decode(AthleteSettings.self, from: Data(#"{"ftpWatts":196}"#.utf8))
         XCTAssertTrue(legacyDecoded.spokenTextCuesEnabled)
-        XCTAssertEqual(legacyDecoded.coachVoiceStyle, .coachMaya)
+        XCTAssertEqual(legacyDecoded.coachVoiceStyle, .coachAlex)
         XCTAssertEqual(legacyDecoded.ftpWatts, 196)
-        let customVoiceSettings = AthleteSettings(coachVoiceStyle: .coachAlex)
+        let customVoiceSettings = AthleteSettings(coachVoiceStyle: .coachMaya)
         let reencoded = try JSONEncoder().encode(customVoiceSettings)
         let redecoded = try JSONDecoder().decode(AthleteSettings.self, from: reencoded)
-        XCTAssertEqual(redecoded.coachVoiceStyle, .coachAlex)
+        XCTAssertEqual(redecoded.coachVoiceStyle, .coachMaya)
     }
 }
 

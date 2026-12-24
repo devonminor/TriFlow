@@ -135,21 +135,27 @@ public struct SettingsView: View {
                     }
                 }
                 if store.settings.spokenTextCuesEnabled {
-                    Picker("Coach Voice", selection: $store.settings.coachVoiceStyle) {
-                        ForEach(CoachVoiceStyle.allCases) { voice in
-                            Text(voice.displayName).tag(voice)
+                    NavigationLink {
+                        CoachVoicePickerView()
+                            .environmentObject(store)
+                    } label: {
+                        HStack {
+                            Text("Coach Voice")
+                            Spacer()
+                            Text(store.settings.coachVoiceStyle.shortName)
+                                .foregroundStyle(.secondary)
                         }
                     }
 
                     Button {
-                        store.rideAudioService.speakPreview()
+                        store.rideAudioService.playCoachVoiceSample(for: store.settings.coachVoiceStyle)
                     } label: {
-                        Label("Test Voice Cue", systemImage: "waveform.and.mic")
+                        Label("Play \(store.settings.coachVoiceStyle.shortName) Sample", systemImage: "waveform.and.mic")
                     }
                 }
                 Toggle("Ambient Wind Sound", isOn: $store.settings.rideAmbientAudioEnabled)
                 Toggle("AI Pacer Cyclists in Virtual World", isOn: $store.settings.showVirtualPacers)
-                Text("AI Coach voices use lifelike neural speech cached locally on your iPhone (with automatic offline fallback) and gently duck Spotify while speaking.")
+                Text("Tap any AI coach in Coach Voice to hear their bundled sample clip instantly. Live workout & route cues are cached locally with automatic offline fallback and gently duck Spotify while speaking.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -1618,6 +1624,63 @@ private struct AIWriteHistoryView: View {
             if cloudSync.isConfigured {
                 await store.syncWithCloudMCP(forceLocalCalendar: false)
             }
+        }
+    }
+}
+
+private struct CoachVoicePickerView: View {
+    @EnvironmentObject private var store: TriFlowStore
+    @State private var lastAuditionedVoice: CoachVoiceStyle?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(CoachVoiceStyle.allCases) { voice in
+                    let isSelected = (store.settings.coachVoiceStyle == voice)
+                    Button {
+                        store.settings.coachVoiceStyle = voice
+                        lastAuditionedVoice = voice
+                        store.rideAudioService.playCoachVoiceSample(for: voice)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: lastAuditionedVoice == voice ? "waveform.circle.fill" : "play.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(isSelected ? .cyan : .secondary)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(voice.displayName)
+                                    .font(.body.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(.primary)
+                                Text(voice.usesCloudNeuralVoice ? "AI Neural Voice • Bundled Preview" : "Apple On-Device Voice • Works Fully Offline")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.cyan)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("Select & Audition Coach Voice")
+            } footer: {
+                Text("Sample phrase: \"\(RideAudioCueService.coachSampleSentence)\"")
+            }
+        }
+        .navigationTitle("Coach Voice")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onDisappear {
+            store.rideAudioService.stopSpeaking()
         }
     }
 }

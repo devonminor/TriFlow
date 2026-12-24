@@ -484,7 +484,9 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     private var smoothedCamLookAt: SCNVector3?
     private var pacersSeeded: Bool = false
     private var roadSegmentLength: Double = 6.0
-    private let segmentCount: Int = 44
+    private let behindSegmentCount: Int = 24
+    private let forwardSegmentCount: Int = 44
+    private var segmentCount: Int { behindSegmentCount + forwardSegmentCount }
 
     #if os(iOS)
     private typealias PlatformColor = UIColor
@@ -817,11 +819,30 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         }
     }
 
+    private func sampleRoutePoint(route: RouteCourse, at distance: Double) -> RouteTrackPoint {
+        if distance >= 0 {
+            return route.point(atDistance: distance)
+        }
+        let total = route.totalDistanceMeters
+        // Closed loops wrap cleanly behind the start line; point-to-point courses extend smoothly from start
+        if total > 200,
+           let first = route.points.first,
+           let last = route.points.last {
+            let dLat = (first.latitude - last.latitude) * 111_000.0
+            let dLon = (first.longitude - last.longitude) * 85_000.0
+            if (dLat * dLat + dLon * dLon) < 250.0 * 250.0 {
+                var wrapped = distance.truncatingRemainder(dividingBy: total)
+                if wrapped < 0 { wrapped += total }
+                return route.point(atDistance: wrapped)
+            }
+        }
+        return route.point(atDistance: 0)
+    }
+
     private func smoothedElevation(route: RouteCourse, at distance: Double) -> Double {
-        let d = max(0.0, distance)
-        let ePrev = route.point(atDistance: max(0.0, d - 4.0)).elevationMeters
-        let eMid = route.point(atDistance: d).elevationMeters
-        let eNext = route.point(atDistance: d + 4.0).elevationMeters
+        let ePrev = sampleRoutePoint(route: route, at: distance - 4.0).elevationMeters
+        let eMid = sampleRoutePoint(route: route, at: distance).elevationMeters
+        let eNext = sampleRoutePoint(route: route, at: distance + 4.0).elevationMeters
         return (ePrev + 2.0 * eMid + eNext) * 0.25
     }
 
@@ -861,34 +882,52 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         if subOffset < 0 { subOffset += roadSegmentLength }
         let baseSegmentIndex = Int(floor(baseDistance / roadSegmentLength))
 
-        var lateralX = 0.0
-        var prevCurveRad = 0.0
-        var spinePoints: [(z: Double, x: Double, y: Double, pitch: Double, yaw: Double)] = []
-        spinePoints.reserveCapacity(segmentCount)
+        let totalSegs = segmentCount
+        var curveRads = [Double](repeating: 0, count: totalSegs)
+        var segPts: [RouteTrackPoint] = []
+        segPts.reserveCapacity(totalSegs)
 
-        let showStreetLamps = (lightingMode == .eveningLights || lightingMode == .goldenHour || lightingMode == .powerGlow)
-
-        for i in 0..<segmentCount {
-            let distAlong = baseDistance + Double(i) * roadSegmentLength - subOffset
-            let pt = route.point(atDistance: max(0, distAlong))
+        for i in 0..<totalSegs {
+            let relSeg = i - behindSegmentCount
+            let distAlong = baseDistance + Double(relSeg) * roadSegmentLength - subOffset
+            let pt = sampleRoutePoint(route: route, at: distAlong)
+            segPts.append(pt)
 
             var dHeading = pt.headingDegrees - baseHeading
             while dHeading > 180 { dHeading -= 360 }
             while dHeading < -180 { dHeading += 360 }
-            let curveRad = max(-0.55, min(0.55, dHeading * .pi / 180.0 * 0.45))
+            curveRads[i] = max(-0.55, min(0.55, dHeading * .pi / 180.0 * 0.45))
+        }
 
-            let z = 2.0 - Double(i) * roadSegmentLength + subOffset
-            let y = (smoothedElevation(route: route, at: distAlong) - baseElev) * elevExaggeration
-
-            // Anchor x = 0 continuously at baseDistance (z = 2.0) rather than segment[0],
-            // eliminating the 6m lateral road snap whenever subOffset wraps from 6.0 -> 0.0!
-            if i == 0 {
-                lateralX = -sin(curveRad) * subOffset * 0.72
-            } else {
-                lateralX += sin(prevCurveRad) * roadSegmentLength * 0.72
+        // Anchor x = 0 continuously at baseDistance (z = 2.0) and integrate BOTH forward and backward,
+        // eliminating 6m segment-wrap snaps ahead AND keeping 144m of continuous road behind the cyclist!
+        var lateralXs = [Double](repeating: 0, count: totalSegs)
+        lateralXs[behindSegmentCount] = -sin(curveRads[behindSegmentCount]) * subOffset * 0.72
+        if behindSegmentCount + 1 < totalSegs {
+            for i in (behindSegmentCount + 1)..<totalSegs {
+                lateralXs[i] = lateralXs[i - 1] + sin(curveRads[i - 1]) * roadSegmentLength * 0.72
             }
-            prevCurveRad = curveRad
+        }
+        if behindSegmentCount > 0 {
+            for i in stride(from: behindSegmentCount - 1, through: 0, by: -1) {
+                lateralXs[i] = lateralXs[i + 1] - sin(curveRads[i]) * roadSegmentLength * 0.72
+            }
+        }
 
+        var spinePoints: [(z: Double, x: Double, y: Double, pitch: Double, yaw: Double)] = []
+        spinePoints.reserveCapacity(totalSegs)
+
+        let showStreetLamps = (lightingMode == .eveningLights || lightingMode == .goldenHour || lightingMode == .powerGlow)
+
+        for i in 0..<totalSegs {
+            let relSeg = i - behindSegmentCount
+            let distAlong = baseDistance + Double(relSeg) * roadSegmentLength - subOffset
+            let pt = segPts[i]
+            let curveRad = curveRads[i]
+            let lateralX = lateralXs[i]
+
+            let z = 2.0 - Double(relSeg) * roadSegmentLength + subOffset
+            let y = (smoothedElevation(route: route, at: distAlong) - baseElev) * elevExaggeration
             let nextY = (smoothedElevation(route: route, at: distAlong + roadSegmentLength) - baseElev) * elevExaggeration
             let segPitch = atan2(nextY - y, roadSegmentLength)
             let segYaw = -curveRad * 0.65
@@ -897,11 +936,11 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             seg.root.position = SCNVector3(SCNFloat(lateralX), SCNFloat(y), SCNFloat(z))
             seg.root.eulerAngles = SCNVector3(SCNFloat(segPitch), SCNFloat(segYaw), SCNFloat(0))
 
-            let worldIdx = baseSegmentIndex + i
-            seg.dash.isHidden = (worldIdx % 2 != 0)
+            let worldIdx = baseSegmentIndex + relSeg
+            seg.dash.isHidden = (abs(worldIdx) % 2 != 0)
 
             let segGrade = pt.gradePercent
-            let showChevron = (segGrade >= 2.2) && (worldIdx % 2 == 0)
+            let showChevron = (segGrade >= 2.2) && (abs(worldIdx) % 2 == 0)
             seg.chevronLeft.isHidden = !showChevron
             seg.chevronRight.isHidden = !showChevron
             if showChevron {
@@ -919,10 +958,10 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 seg.chevronRight.geometry?.firstMaterial?.emission.contents = cColor
             }
 
-            let showPost = (worldIdx % 3 == 0)
+            let showPost = (abs(worldIdx) % 3 == 0)
             seg.leftPost.isHidden = !showPost
             seg.rightPost.isHidden = !showPost
-            seg.streetLamp.isHidden = !(showStreetLamps && (worldIdx % 6 == 0))
+            seg.streetLamp.isHidden = !(showStreetLamps && (abs(worldIdx) % 6 == 0))
 
             // Gently vary outer hillside ridge height smoothly with world distance
             let ridgeWave = sin(Double(worldIdx) * 0.16) * 1.6
@@ -933,10 +972,12 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         }
 
         let maxSpineIdx = max(0, spinePoints.count - 1)
+        let minAheadDist = -Double(behindSegmentCount - 1) * roadSegmentLength
+        let maxAheadDist = Double(forwardSegmentCount - 2) * roadSegmentLength
         func sampleRoadPose(aheadDist: Double) -> (x: Double, y: Double, z: Double, pitch: Double, yaw: Double) {
-            let clampedAhead = max(-8.0, min(Double(segmentCount - 2) * roadSegmentLength, aheadDist))
+            let clampedAhead = max(minAheadDist, min(maxAheadDist, aheadDist))
             let exactY = (smoothedElevation(route: route, at: baseDistance + clampedAhead) - baseElev) * elevExaggeration
-            let exactIdx = max(0.0, min(Double(maxSpineIdx), (clampedAhead + subOffset) / roadSegmentLength))
+            let exactIdx = max(0.0, min(Double(maxSpineIdx), Double(behindSegmentCount) + (clampedAhead + subOffset) / roadSegmentLength))
             let i0 = Int(floor(exactIdx))
             let i1 = min(maxSpineIdx, i0 + 1)
             let frac = exactIdx - Double(i0)
@@ -968,13 +1009,13 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             riderPitch: riderPitch
         )
 
-        // Position roadside multi-canopy trees & grass tufts continuously on exact route elevation
-        let propLoopLen = 240.0
+        // Position roadside multi-canopy trees & grass tufts continuously BOTH ahead (-225m) AND behind (+135m)
+        let propLoopLen = 360.0
         for item in vegetationProps {
             var relDist = (item.zAnchorOffset - baseDistance).truncatingRemainder(dividingBy: propLoopLen)
             if relDist < 0 { relDist += propLoopLen }
-            let wrappedZ = 8.0 - relDist
-            let aheadDist = max(0.0, 2.0 - wrappedZ)
+            let wrappedZ = 135.0 - relDist
+            let aheadDist = 2.0 - wrappedZ
             let pose = sampleRoadPose(aheadDist: aheadDist)
             item.node.position = SCNVector3(
                 SCNFloat(pose.x + item.lateralOffset),
@@ -983,12 +1024,12 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             )
         }
 
-        let tuftLoopLen = 150.0
+        let tuftLoopLen = 260.0
         for item in grassTufts {
             var relDist = (item.zAnchorOffset - baseDistance).truncatingRemainder(dividingBy: tuftLoopLen)
             if relDist < 0 { relDist += tuftLoopLen }
-            let wrappedZ = 6.0 - relDist
-            let aheadDist = max(0.0, 2.0 - wrappedZ)
+            let wrappedZ = 105.0 - relDist
+            let aheadDist = 2.0 - wrappedZ
             let pose = sampleRoadPose(aheadDist: aheadDist)
             item.node.position = SCNVector3(
                 SCNFloat(pose.x + item.lateralOffset),
@@ -1017,9 +1058,11 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             sampleRoadPose: sampleRoadPose
         )
 
-        // Layered snow-capped mountains parallaxing on the horizon
+        // Layered snow-capped mountains parallaxing on BOTH front and rear horizons
         for (idx, m) in mountainNodes.enumerated() {
-            let baseY = 10.0 + Double(idx % 3) * 8.0 + (riderPitch * 28.0)
+            let isRear = Double(m.position.z) > 0
+            let pitchShift = isRear ? (-riderPitch * 24.0) : (riderPitch * 28.0)
+            let baseY = 10.0 + Double(idx % 3) * 8.0 + pitchShift
             m.position.y = SCNFloat(baseY)
         }
 
@@ -1071,17 +1114,17 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
         func relativeForwardDistance(to featureDist: Double) -> Double {
             var delta = featureDist - loopedBase
-            if delta < -80.0 { delta += totalLen }
-            if delta > totalLen - 80.0 { delta -= totalLen }
+            if delta < -140.0 { delta += totalLen }
+            if delta > totalLen - 140.0 { delta -= totalLen }
             return delta
         }
 
-        // 1. Buildings (pooled up to 28 visible simultaneously along the 235m horizon)
+        // 1. Buildings (pooled up to 28 visible simultaneously from -130m behind to +235m ahead)
         var bUsed = 0
         for b in scenery.buildings {
             guard bUsed < buildingPool.count else { break }
             let delta = relativeForwardDistance(to: b.distanceMeters)
-            guard delta >= -18.0 && delta <= 235.0 else { continue }
+            guard delta >= -130.0 && delta <= 235.0 else { continue }
 
             let ahead = delta + 5.8
             let pose = sampleRoadPose(ahead)
@@ -1117,9 +1160,9 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         for lake in scenery.lakes {
             guard wUsed < waterPool.count else { break }
             let delta = relativeForwardDistance(to: lake.distanceMeters)
-            guard delta >= -90.0 && delta <= 260.0 else { continue }
+            guard delta >= -135.0 && delta <= 260.0 else { continue }
 
-            let ahead = max(-6.0, min(230.0, delta + 5.8))
+            let ahead = max(-135.0, min(230.0, delta + 5.8))
             let pose = sampleRoadPose(ahead)
             let slot = waterPool[wUsed]
             wUsed += 1
@@ -1146,7 +1189,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             guard used < pool.count else { continue }
 
             let delta = relativeForwardDistance(to: lm.distanceMeters)
-            guard delta >= -14.0 && delta <= 220.0 else { continue }
+            guard delta >= -125.0 && delta <= 220.0 else { continue }
 
             let ahead = delta + 5.8
             let pose = sampleRoadPose(ahead)
@@ -1292,7 +1335,12 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
 
         if let pos = smoothedCamPos, let look = smoothedCamLookAt {
             cameraNode.position = pos
-            cameraNode.look(at: look)
+            // Always pass explicit world-up (0, 1, 0) so switching Front -> Moto never leaves the horizon tilted!
+            cameraNode.look(
+                at: look,
+                up: SCNVector3(SCNFloat(0), SCNFloat(1), SCNFloat(0)),
+                localFront: SCNVector3(SCNFloat(0), SCNFloat(0), SCNFloat(-1))
+            )
         }
     }
 
@@ -1354,26 +1402,25 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 continue
             }
 
-            let botPoint = route.point(atDistance: max(0, bot.distanceMeters))
-            if bot.isOncoming {
-                if riding {
-                    let oncomingSpeed = VirtualShiftingEngine.solveRoadSpeedMPS(
-                        powerWatts: Double(ftpWatts) * bot.ftpFraction,
-                        gradePercent: -botPoint.gradePercent,
-                        totalMassKg: 78.0
-                    )
-                    bot.speedMPS = oncomingSpeed
-                    bot.distanceMeters -= oncomingSpeed * dt
-                }
-                if bot.distanceMeters < baseDistance - 18.0 || bot.distanceMeters > baseDistance + 220.0 {
+            let botPoint = sampleRoutePoint(route: route, at: bot.distanceMeters)
+            if !riding {
+                // Halt all companion & oncoming riders cleanly when ride is stopped/paused (no pedaling in place!)
+                bot.speedMPS = 0.0
+            } else if bot.isOncoming {
+                let oncomingSpeed = VirtualShiftingEngine.solveRoadSpeedMPS(
+                    powerWatts: Double(ftpWatts) * bot.ftpFraction,
+                    gradePercent: -botPoint.gradePercent,
+                    totalMassKg: 78.0
+                )
+                bot.speedMPS = oncomingSpeed
+                bot.distanceMeters -= oncomingSpeed * dt
+                if bot.distanceMeters < baseDistance - 125.0 || bot.distanceMeters > baseDistance + 220.0 {
                     bot.distanceMeters = baseDistance + 175.0
                 }
             } else {
                 let gap = bot.distanceMeters - baseDistance
                 var powerScale = 1.0
-                if !riding {
-                    powerScale = 0.0
-                } else if gap > 34.0 {
+                if gap > 34.0 {
                     powerScale = 0.58
                 } else if gap < -24.0 {
                     powerScale = 1.28
@@ -1386,13 +1433,13 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 )
                 bot.speedMPS += (targetSpeed - bot.speedMPS) * min(1.0, dt * 2.5)
                 bot.distanceMeters += bot.speedMPS * dt
-                if abs(bot.distanceMeters - baseDistance) > 120.0 {
+                if abs(bot.distanceMeters - baseDistance) > 125.0 {
                     bot.distanceMeters = baseDistance + (gap > 0 ? 45.0 : -18.0)
                 }
             }
 
             let relAhead = (bot.distanceMeters - baseDistance) + 5.8
-            if relAhead < -6.0 || relAhead > 210.0 {
+            if relAhead < -120.0 || relAhead > 210.0 {
                 bot.rig.root.isHidden = true
                 continue
             }
@@ -1404,18 +1451,22 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 SCNFloat(pose.y + 0.04),
                 SCNFloat(pose.z)
             )
-            bot.wheelAngle -= (bot.speedMPS * dt) / 0.34
-            let pacerCadence = bot.speedMPS > 0.5 ? 84.0 : 0.0
-            bot.crankAngle += (pacerCadence / 60.0) * 2.0 * .pi * dt
+
+            let botMoving = riding && bot.speedMPS > 0.5
+            if botMoving {
+                bot.wheelAngle -= (bot.speedMPS * dt) / 0.34
+                let pacerCadence = 84.0
+                bot.crankAngle += (pacerCadence / 60.0) * 2.0 * .pi * dt
+            }
 
             RealisticCyclistBuilder.animate(
                 rig: bot.rig,
                 wheelAngle: bot.wheelAngle,
                 crankAngle: bot.crankAngle,
                 gradePercent: bot.isOncoming ? -botPoint.gradePercent : botPoint.gradePercent,
-                standFactor: botPoint.gradePercent >= 6.0 && !bot.isOncoming ? 0.8 : 0.0,
-                aeroFactor: botPoint.gradePercent <= -3.0 ? 0.7 : 0.0,
-                riding: bot.speedMPS > 0.5,
+                standFactor: (botMoving && botPoint.gradePercent >= 6.0 && !bot.isOncoming) ? 0.8 : 0.0,
+                aeroFactor: (botMoving && botPoint.gradePercent <= -3.0) ? 0.7 : 0.0,
+                riding: botMoving,
                 zoneColor: bot.zoneColor
             )
             let yaw = bot.isOncoming ? (pose.yaw + .pi) : pose.yaw
@@ -1605,6 +1656,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
         snowMat.roughness.contents = 0.68
 
         let specs: [(x: Double, z: Double, r: CGFloat, h: CGFloat, snowCap: Bool)] = [
+            // Front horizon mountains (-Z)
             (-165, -310, 88, 92, true),
             (-86, -345, 108, 126, true),
             (6, -360, 118, 142, true),
@@ -1612,7 +1664,14 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
             (178, -300, 82, 86, false),
             (-120, -270, 66, 62, false),
             (54, -275, 72, 68, false),
-            (-36, -265, 58, 52, false)
+            (-36, -265, 58, 52, false),
+            // Rear horizon mountains (+Z) for seamless Front-facing camera depth!
+            (-155, 295, 84, 88, true),
+            (-64, 330, 104, 118, true),
+            (32, 345, 112, 132, true),
+            (126, 315, 92, 104, true),
+            (-105, 255, 62, 58, false),
+            (72, 260, 68, 64, false)
         ]
 
         for p in specs {
@@ -1648,7 +1707,7 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     }
 
     private func buildVolumetricClouds() {
-        for i in 0..<14 {
+        for i in 0..<20 {
             let cluster = SCNNode()
             let puffCount = 4 + (i % 3)
             for j in 0..<puffCount {
@@ -1663,9 +1722,11 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
                 n.scale = SCNVector3(SCNFloat(1.65), SCNFloat(0.52), SCNFloat(0.95))
                 cluster.addChildNode(n)
             }
-            let xPos = Double(-195 + i * 31)
+            let xPos = Double(-205 + i * 22)
             let yPos = Double(42 + (i % 4) * 14)
-            let zPos = Double(-130 - (i % 5) * 48)
+            let zPos: Double = (i < 13)
+                ? Double(-125 - (i % 5) * 48)
+                : Double(115 + ((i - 13) % 4) * 45)
             cluster.position = SCNVector3(SCNFloat(xPos), SCNFloat(yPos), SCNFloat(zPos))
             scene.rootNode.addChildNode(cluster)
             cloudNodes.append((node: cluster, speed: 0.55 + Double(i % 4) * 0.32))
@@ -1906,21 +1967,21 @@ private final class VirtualWorldCoordinator: NSObject, SCNSceneRendererDelegate 
     }
 
     private func buildVegetationAndGrass(for theme: VirtualWorldTheme) {
-        // 42 lush multi-canopy trees
-        for i in 0..<42 {
+        // 64 lush multi-canopy trees spanning the full 360m corridor (+135m behind to -225m ahead)
+        for i in 0..<64 {
             let side: Double = (i % 2 == 0) ? -1.0 : 1.0
             let lateral = side * (7.4 + Double((i * 13) % 24))
-            let zOffset = Double(i) * 5.7
+            let zOffset = Double(i) * 5.625
             let prop = makeDetailedTree(theme: theme, index: i)
             scene.rootNode.addChildNode(prop)
             vegetationProps.append((node: prop, lateralOffset: lateral, zAnchorOffset: zOffset))
         }
 
-        // 36 roadside grass tufts & low shrubs along the road shoulders
-        for i in 0..<36 {
+        // 52 roadside grass tufts & low shrubs along the road shoulders (+105m behind to -155m ahead)
+        for i in 0..<52 {
             let side: Double = (i % 2 == 0) ? -1.0 : 1.0
             let lateral = side * (5.1 + Double((i * 7) % 10) * 0.45)
-            let zOffset = Double(i) * 4.15
+            let zOffset = Double(i) * 5.0
             let shrub = makeRoadsideShrub(theme: theme, index: i)
             scene.rootNode.addChildNode(shrub)
             grassTufts.append((node: shrub, lateralOffset: lateral, zAnchorOffset: zOffset))

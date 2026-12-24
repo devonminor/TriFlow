@@ -1224,8 +1224,8 @@ app.post('/api/v1/tts', async (req, res) => {
       return res.status(400).json({ error: 'Missing text' });
     }
     const text = rawText.slice(0, 320);
-    const requestedVoice = String(req.body?.voice || 'maya').trim().toLowerCase();
-    const spec = COACH_VOICES[requestedVoice] || COACH_VOICES.maya;
+    const requestedVoice = String(req.body?.voice || 'alex').trim().toLowerCase();
+    const spec = COACH_VOICES[requestedVoice] || COACH_VOICES.alex;
     const cacheKey = `${requestedVoice}:${text}`;
 
     const cached = ttsAudioCache.get(cacheKey);
