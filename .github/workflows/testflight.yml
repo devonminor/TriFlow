@@ -2,18 +2,33 @@ name: Build & Upload to Apple TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner to build on (self-hosted = Mac Mini for $0; macos-26 = GitHub-hosted)"
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - macos-26
   push:
     tags:
       - "v*"
 
 jobs:
   testflight:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Ensure Homebrew & XcodeGen
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          rm -rf build
 
       - name: Generate Xcode Project
         run: xcodegen generate
@@ -21,6 +36,30 @@ jobs:
       - name: Run TriCore Unit Tests
         working-directory: TriCore
         run: swift test
+
+      - name: Configure Ephemeral Keychain (Self-Hosted Mac)
+        if: runner.environment == 'self-hosted'
+        run: |
+          ORIG_DEFAULT=$(security default-keychain -d user | sed 's/^[[:space:]]*"//;s/"[[:space:]]*$//')
+          echo "ORIG_DEFAULT_KEYCHAIN=$ORIG_DEFAULT" >> "$GITHUB_ENV"
+          security list-keychains -d user | sed 's/^[[:space:]]*"//;s/"[[:space:]]*$//' > "$RUNNER_TEMP/orig_keychains.txt"
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/triflow-ci.keychain-db"
+          KEYCHAIN_PASS=$(openssl rand -hex 24)
+          echo "CI_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          KEYCHAINS=("$KEYCHAIN_PATH")
+          while IFS= read -r kc; do
+            [ -n "$kc" ] && KEYCHAINS+=("$kc")
+          done < "$RUNNER_TEMP/orig_keychains.txt"
+
+          security list-keychains -d user -s "${KEYCHAINS[@]}"
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+          echo "Configured ephemeral CI keychain at $KEYCHAIN_PATH"
 
       - name: Configure App Store Connect API Key
         env:
@@ -149,3 +188,29 @@ jobs:
             -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Clean Up Ephemeral Keychain & API Key (Self-Hosted Mac)
+        if: always() && runner.environment == 'self-hosted'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          if [ -n "${ASC_KEY_ID:-}" ]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          fi
+          if [ -n "${ORIG_DEFAULT_KEYCHAIN:-}" ]; then
+            security default-keychain -d user -s "$ORIG_DEFAULT_KEYCHAIN" || true
+          fi
+          if [ -f "$RUNNER_TEMP/orig_keychains.txt" ]; then
+            KEYCHAINS=()
+            while IFS= read -r kc; do
+              [ -n "$kc" ] && KEYCHAINS+=("$kc")
+            done < "$RUNNER_TEMP/orig_keychains.txt"
+            if [ "${#KEYCHAINS[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${KEYCHAINS[@]}" || true
+            fi
+          fi
+          if [ -n "${CI_KEYCHAIN_PATH:-}" ] && [ -f "$CI_KEYCHAIN_PATH" ]; then
+            security delete-keychain "$CI_KEYCHAIN_PATH" || true
+          fi
+          rm -rf build
+

@@ -55,8 +55,8 @@ targets:
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": TriApp/Resources/TriFlow.iOS.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": TriApp/Resources/TriFlow.iOS.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": TriApp/Resources/TriFlow.macOS.entitlements
-        # Set your Apple Developer Team ID below or select it in Xcode Signing & Capabilities:
-        # DEVELOPMENT_TEAM: YOUR_TEAM_ID
+        # Apple Developer Team ID for automatic signing (Xcode Cloud & local builds):
+        DEVELOPMENT_TEAM: 28BLN26MRZ
     dependencies:
       - package: TriCore
       - target: TriFlowWatch
@@ -91,5 +91,28 @@ targets:
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 28BLN26MRZ
     dependencies:
       - package: TriCore
+
+schemes:
+  TriFlow:
+    build:
+      targets:
+        TriFlow: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  TriFlowWatch:
+    build:
+      targets:
+        TriFlowWatch: all
+    run:
+      config: Debug
+    archive:
+      config: Release
