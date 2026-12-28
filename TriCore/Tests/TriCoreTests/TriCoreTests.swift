@@ -849,7 +849,7 @@ final class TriCoreTests: XCTestCase {
             ScheduledWorkout(dayKey: fridayKey, discipline: .cycling, title: "Morning Bike", plannedDurationMinutes: 45, isIndoor: true),
             ScheduledWorkout(dayKey: fridayKey, discipline: .running, title: "Brick Run", plannedDurationMinutes: 25, isIndoor: false),
             ScheduledWorkout(dayKey: fridayKey, discipline: .lifting, title: "Core Strength", plannedDurationMinutes: 30, isIndoor: true),
-            ScheduledWorkout(dayKey: saturdayKey, discipline: .swimming, title: "Pool", plannedDurationMinutes: 40, isIndoor: true, isCompleted: true),
+            ScheduledWorkout(dayKey: saturdayKey, discipline: .swimming, title: "Pool", plannedDurationMinutes: 40, isCompleted: true, isIndoor: true),
             ScheduledWorkout(dayKey: saturdayKey, discipline: .cycling, title: "Endurance Ride", plannedDurationMinutes: 90, isIndoor: false),
             ScheduledWorkout(dayKey: saturdayKey, discipline: .running, title: "Easy Jog", plannedDurationMinutes: 30, isIndoor: false),
             ScheduledWorkout(dayKey: saturdayKey, discipline: .mobility, title: "Stretch", plannedDurationMinutes: 20, isIndoor: true)
