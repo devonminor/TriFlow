@@ -347,6 +347,22 @@ public struct ScheduledRace: Identifiable, Codable, Equatable, Sendable {
         return calendar.dateComponents([.day], from: startRef, to: startRace).day ?? 0
     }
 
+    public func formattedCompactCountdown(
+        format: RaceCountdownFormat,
+        from referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        format.formattedCompact(from: referenceDate, to: date, calendar: calendar)
+    }
+
+    public func formattedExpandedCountdown(
+        format: RaceCountdownFormat,
+        from referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (primary: String, subtitle: String) {
+        format.formattedExpanded(from: referenceDate, to: date, calendar: calendar)
+    }
+
     public func trainingPhaseLabel(from referenceDate: Date = Date()) -> String {
         let days = daysUntil(from: referenceDate)
         if days < 0 { return "Completed" }

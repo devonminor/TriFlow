@@ -106,7 +106,7 @@ public struct TrainingCalendarCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(stripRaces) { race in
-                            let days = race.daysUntil()
+                            let countdown = race.formattedExpandedCountdown(format: store.settings.raceCountdownFormat)
                             Button {
                                 selectedRaceForPlanner = race
                             } label: {
@@ -131,14 +131,15 @@ public struct TrainingCalendarCard: View {
                                             .lineLimit(1)
                                     }
                                     VStack(alignment: .trailing, spacing: 0) {
-                                        Text("\(max(0, days))")
-                                            .font(.system(size: 16, weight: .heavy, design: .rounded))
+                                        Text(countdown.primary)
+                                            .font(.system(size: 15, weight: .heavy, design: .rounded))
                                             .monospacedDigit()
                                             .foregroundStyle(.yellow)
-                                        Text(days == 1 ? "DAY" : "DAYS")
+                                        Text(countdown.subtitle)
                                             .font(.system(size: 8, weight: .bold))
                                             .foregroundStyle(.secondary)
                                     }
+                                    .fixedSize(horizontal: true, vertical: false)
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
@@ -522,6 +523,11 @@ public struct CalendarDayDetailSheet: View {
                     if !dayRaces.isEmpty {
                         ForEach(dayRaces) { race in
                             let days = race.daysUntil()
+                            let countdownLabel: String = {
+                                if days < 0 { return "Completed" }
+                                if days == 0 { return "Race Day!" }
+                                return "\(race.formattedCompactCountdown(format: store.settings.raceCountdownFormat)) away"
+                            }()
                             TriGlassCard(accent: .yellow) {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
@@ -529,12 +535,13 @@ public struct CalendarDayDetailSheet: View {
                                             .font(.caption2.bold())
                                             .foregroundStyle(.yellow)
                                         Spacer()
-                                        Text(days >= 0 ? "\(days)d away" : "Completed")
+                                        Text(countdownLabel)
                                             .font(.caption2.bold().monospacedDigit())
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 3)
                                             .background(Color.yellow.opacity(0.18), in: Capsule())
                                             .foregroundStyle(.yellow)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     }
                                     Text(race.name)
                                         .font(.headline.bold())
@@ -1415,6 +1422,20 @@ public struct RacePlannerSheet: View {
         let days = daysRemaining
         let weeks = max(0, days / 7)
         let phase = draftRace.trainingPhaseLabel()
+        let countdown = draftRace.formattedExpandedCountdown(format: store.settings.raceCountdownFormat)
+        let heroValue: String = {
+            if days < 0 { return "DONE" }
+            if days == 0 { return "TODAY" }
+            return countdown.primary
+        }()
+        let heroSubtitle: String = {
+            if days < 0 { return "COMPLETED" }
+            if days == 0 { return "RACE DAY!" }
+            if store.settings.raceCountdownFormat == .monthsAndDays {
+                return "\(days) DAYS • \(weeks) WKS"
+            }
+            return "DAYS • \(weeks) WKS"
+        }()
 
         return TriGlassCard(accent: .yellow) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1445,14 +1466,15 @@ public struct RacePlannerSheet: View {
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(days > 0 ? "\(days)" : (days == 0 ? "TODAY" : "DONE"))
-                            .font(.system(size: 30, weight: .heavy, design: .rounded).monospacedDigit())
+                        Text(heroValue)
+                            .font(.system(size: store.settings.raceCountdownFormat == .monthsAndDays && days > 0 ? 26 : 30, weight: .heavy, design: .rounded).monospacedDigit())
                             .foregroundStyle(.yellow)
-                        Text(days > 0 ? "DAYS • \(weeks) WKS" : (days == 0 ? "RACE DAY!" : "COMPLETED"))
+                        Text(heroSubtitle)
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.8)
                             .foregroundStyle(.secondary)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
 
                     Spacer()
 

@@ -100,4 +100,13 @@ enum WidgetPalette {
         guard let date = CalendarDayKey.date(from: dayKey, calendar: cal) else { return dayKey }
         return date.formatted(.dateTime.weekday(.abbreviated))
     }
+
+    /// Compact temperature string for small widgets (e.g. `"48°"` instead of `"48°F"`).
+    static func compactTemperature(_ weather: WorkoutWeatherInfo, unitSystem: UnitSystem) -> String {
+        if unitSystem == .imperial {
+            let f = Int((weather.temperatureCelsius * 9.0 / 5.0 + 32.0).rounded())
+            return "\(f)°"
+        }
+        return "\(Int(weather.temperatureCelsius.rounded()))°"
+    }
 }

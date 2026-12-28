@@ -249,7 +249,7 @@ public struct TriathlonDashboardView: View {
     @ViewBuilder
     private var raceAndAthleteHeader: some View {
         if let nextRace = store.upcomingRaces.first {
-            let days = max(0, nextRace.daysUntil())
+            let countdown = nextRace.formattedExpandedCountdown(format: store.settings.raceCountdownFormat)
             Button {
                 selectedRaceForPlanner = nextRace
             } label: {
@@ -284,11 +284,13 @@ public struct TriathlonDashboardView: View {
                         Spacer(minLength: 4)
 
                         VStack(alignment: .trailing, spacing: 0) {
-                            Text("\(days)")
-                                .font(.system(size: 26, weight: .heavy, design: .rounded))
+                            Text(countdown.primary)
+                                .font(.system(size: store.settings.raceCountdownFormat == .monthsAndDays ? 20 : 26, weight: .heavy, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(.yellow)
-                            Text(days == 1 ? "DAY" : "DAYS")
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Text(countdown.subtitle)
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }

@@ -151,6 +151,86 @@ public enum CoachVoiceStyle: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
+/// Display format for upcoming race goal countdowns (used in both Home Screen widgets and the Training Hub).
+public enum RaceCountdownFormat: String, Codable, CaseIterable, Identifiable, Sendable {
+    case days = "days"
+    case monthsAndDays = "months_and_days"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .days: return "Days (e.g. 118d)"
+        case .monthsAndDays: return "Months & Days (e.g. 3mo 28d)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .days: return "Days"
+        case .monthsAndDays: return "Months & Days"
+        }
+    }
+
+    /// Compact countdown token for widgets and badges (e.g. `"118d"`, `"3mo 28d"`, `"4mo"`, `"GO"`).
+    public func formattedCompact(
+        from referenceDate: Date = Date(),
+        to raceDate: Date,
+        calendar: Calendar = .current
+    ) -> String {
+        let startRef = calendar.startOfDay(for: referenceDate)
+        let startRace = calendar.startOfDay(for: raceDate)
+        let totalDays = max(0, calendar.dateComponents([.day], from: startRef, to: startRace).day ?? 0)
+        if totalDays == 0 { return "GO" }
+
+        switch self {
+        case .days:
+            return "\(totalDays)d"
+        case .monthsAndDays:
+            let comps = calendar.dateComponents([.month, .day], from: startRef, to: startRace)
+            let months = max(0, comps.month ?? 0)
+            let remDays = max(0, comps.day ?? 0)
+            if months == 0 {
+                return "\(totalDays)d"
+            }
+            if remDays == 0 {
+                return "\(months)mo"
+            }
+            return "\(months)mo \(remDays)d"
+        }
+    }
+
+    /// Two-line countdown display for the Training Hub & Race Planner headers.
+    public func formattedExpanded(
+        from referenceDate: Date = Date(),
+        to raceDate: Date,
+        calendar: Calendar = .current
+    ) -> (primary: String, subtitle: String) {
+        let startRef = calendar.startOfDay(for: referenceDate)
+        let startRace = calendar.startOfDay(for: raceDate)
+        let totalDays = max(0, calendar.dateComponents([.day], from: startRef, to: startRace).day ?? 0)
+        if totalDays == 0 {
+            return ("GO", "RACE DAY")
+        }
+
+        switch self {
+        case .days:
+            return ("\(totalDays)", totalDays == 1 ? "DAY" : "DAYS")
+        case .monthsAndDays:
+            let comps = calendar.dateComponents([.month, .day], from: startRef, to: startRace)
+            let months = max(0, comps.month ?? 0)
+            let remDays = max(0, comps.day ?? 0)
+            if months == 0 {
+                return ("\(totalDays)", totalDays == 1 ? "DAY" : "DAYS")
+            }
+            if remDays == 0 {
+                return ("\(months)mo", "TO GO")
+            }
+            return ("\(months)m \(remDays)d", "TO GO")
+        }
+    }
+}
+
 /// Weekly triathlon, strength, and toggleable recovery/support schedule targets.
 public struct WeeklyTrainingTargets: Codable, Equatable, Sendable {
     public var strengthSessionsPerWeek: Int
@@ -365,6 +445,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var rideAmbientAudioEnabled: Bool
     /// Show AI companion/pacer cyclists on the 3D Virtual World road.
     public var showVirtualPacers: Bool
+    /// Display format for race goal countdowns (Days vs Months & Days) across widgets and the Training Hub.
+    public var raceCountdownFormat: RaceCountdownFormat
 
     /// Full combined name (`firstName lastName`), falling back to legacy `name`.
     public var fullName: String {
@@ -476,7 +558,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         coachVoiceStyle: CoachVoiceStyle = .coachAlex,
         rideAudioVolume: Double = 0.70,
         rideAmbientAudioEnabled: Bool = false,
-        showVirtualPacers: Bool = true
+        showVirtualPacers: Bool = true,
+        raceCountdownFormat: RaceCountdownFormat = .days
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         let resolvedFirst: String
@@ -520,6 +603,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.rideAudioVolume = max(0.0, min(1.0, rideAudioVolume))
         self.rideAmbientAudioEnabled = rideAmbientAudioEnabled
         self.showVirtualPacers = showVirtualPacers
+        self.raceCountdownFormat = raceCountdownFormat
     }
 
     /// Backward-compatible decoder so existing TestFlight builds upgrade without losing saved settings.
@@ -572,6 +656,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.rideAudioVolume = max(0.0, min(1.0, try c.decodeIfPresent(Double.self, forKey: .rideAudioVolume) ?? defaults.rideAudioVolume))
         self.rideAmbientAudioEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAmbientAudioEnabled) ?? defaults.rideAmbientAudioEnabled
         self.showVirtualPacers = try c.decodeIfPresent(Bool.self, forKey: .showVirtualPacers) ?? defaults.showVirtualPacers
+        self.raceCountdownFormat = try c.decodeIfPresent(RaceCountdownFormat.self, forKey: .raceCountdownFormat) ?? defaults.raceCountdownFormat
     }
 
     /// Tanaka formula for estimated max HR from age.

@@ -21,6 +21,7 @@ struct TodayPlanWidget: Widget {
         .configurationDisplayName("Today's Plan & Race Pulse")
         .description("See today's workout, local weather, race countdown, and weekly progress in a 2×2 tile.")
         .supportedFamilies([.systemSmall])
+        .contentMarginsDisabled()
     }
 }
 
@@ -46,95 +47,101 @@ private struct TodayPlanWidgetView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Top bar: Date + Weather pill + Race countdown pill
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
+            // Row 1 (2 items only): Date on left + crisp degree-only Weather pill on right
+            HStack(spacing: 6) {
                 Text(entry.date.formatted(.dateTime.weekday(.abbreviated).day()).uppercased())
-                    .font(.system(size: 10, weight: .black, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .font(.system(size: 10.5, weight: .black, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 4)
 
                 if let weather = snapshot.todayWeather {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 3) {
                         Image(systemName: weather.conditionSymbol)
                             .symbolRenderingMode(.multicolor)
-                            .font(.system(size: 9))
-                        Text(weather.formattedTemperature(unitSystem: snapshot.unitSystem))
-                            .font(.system(size: 9, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.92))
+                            .font(.system(size: 10))
+                        Text(WidgetPalette.compactTemperature(weather, unitSystem: snapshot.unitSystem))
+                            .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.95))
                     }
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.10), in: Capsule())
-                    .lineLimit(1)
-                }
-
-                Spacer(minLength: 2)
-
-                if let race = snapshot.nextRace {
-                    let days = max(0, race.daysUntil(from: entry.date))
-                    HStack(spacing: 2) {
-                        Image(systemName: "flag.checkered")
-                            .font(.system(size: 8, weight: .bold))
-                        Text(days == 0 ? "GO" : "\(days)d")
-                            .font(.system(size: 9, weight: .black, design: .rounded).monospacedDigit())
-                    }
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(WidgetPalette.raceGold, in: Capsule())
-                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(Color.white.opacity(0.11), in: Capsule())
                 }
             }
 
-            // Center hero: Today's scheduled workout, off-day marker, or open-day / race info
+            // Row 2: Center hero — Today's workout, Off-Day (with 2-line wrapping), or Next Up
             centerContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
-            // Bottom multi-source strip: Weekly adherence + Race detail + Mon–Sun dots
-            VStack(alignment: .leading, spacing: 4) {
+            // Row 3: Dedicated full-width Race Strip (pairs fixed-size countdown + race name cleanly)
+            if let race = snapshot.nextRace {
                 HStack(spacing: 4) {
-                    if let race = snapshot.nextRace {
-                        Text("\(race.priority) • \(race.name)")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(WidgetPalette.raceGold.opacity(0.92))
-                            .lineLimit(1)
-                    } else {
-                        Text("Week")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.60))
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "flag.checkered")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(race.formattedCountdown(format: snapshot.raceCountdownFormat, from: entry.date))
+                            .font(.system(size: 9.5, weight: .black, design: .rounded).monospacedDigit())
                     }
-                    Spacer(minLength: 2)
-                    Text("\(snapshot.weeklyTotalCompleted)/\(snapshot.weeklyTotalGoal)")
-                        .font(.system(size: 9, weight: .black, design: .rounded).monospacedDigit())
-                        .foregroundStyle(WidgetPalette.electricCyan)
-                }
+                    .foregroundStyle(WidgetPalette.raceGold)
+                    .fixedSize(horizontal: true, vertical: false)
 
-                // 7-day Mon–Sun dot strip
+                    Text("•")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(WidgetPalette.raceGold.opacity(0.60))
+
+                    Text(race.name)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3.5)
+                .background(WidgetPalette.raceGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(WidgetPalette.raceGold.opacity(0.32), lineWidth: 0.75)
+                )
+            }
+
+            // Row 4: Discipline-colored Mon–Sun week strip + compact weekly count
+            HStack(alignment: .center, spacing: 4) {
                 HStack(spacing: 0) {
                     ForEach(snapshot.weekDays) { day in
                         let isToday = (day.dayKey == todayKey)
                         VStack(spacing: 2) {
                             Circle()
-                                .fill(dotFill(for: day.status))
+                                .fill(dotFill(for: day))
                                 .overlay(
                                     Circle()
                                         .stroke(
-                                            isToday ? Color.white : dotStroke(for: day.status),
-                                            lineWidth: isToday ? 1.4 : 0.8
+                                            isToday ? Color.white : dotStroke(for: day),
+                                            lineWidth: isToday ? 1.5 : 1.0
                                         )
                                 )
-                                .frame(width: 7, height: 7)
+                                .frame(width: 7.5, height: 7.5)
                             Text(day.weekdayInitial)
                                 .font(.system(size: 7, weight: isToday ? .black : .semibold))
-                                .foregroundStyle(isToday ? .white : .white.opacity(0.45))
+                                .foregroundStyle(isToday ? .white : .white.opacity(0.48))
                         }
                         .frame(maxWidth: .infinity)
                     }
                 }
+
+                Text("\(snapshot.weeklyTotalCompleted)/\(snapshot.weeklyTotalGoal)")
+                    .font(.system(size: 9, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(WidgetPalette.electricCyan)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.leading, 2)
             }
         }
+        .padding(11)
         .widgetURL(tapURL)
     }
 
@@ -142,57 +149,63 @@ private struct TodayPlanWidgetView: View {
     private var centerContent: some View {
         if let workout = primaryTodayWorkout {
             let accent = WidgetPalette.color(for: workout.discipline)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: workout.discipline.systemImage)
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(accent)
-                        .frame(width: 22, height: 22)
-                        .background(accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(width: 18, height: 18)
+                        .background(accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(workout.isCompleted ? "DONE TODAY" : workout.discipline.shortName.uppercased())
-                            .font(.system(size: 8, weight: .black))
-                            .foregroundStyle(workout.isCompleted ? WidgetPalette.runEmerald : accent)
-                        Text("\(workout.durationMinutes)m • \(workout.isIndoor ? "Indoor" : "Outdoor")")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.68))
-                            .lineLimit(1)
-                    }
+                    Text(workout.isCompleted ? "DONE" : workout.discipline.shortName.uppercased())
+                        .font(.system(size: 8.5, weight: .black))
+                        .foregroundStyle(workout.isCompleted ? WidgetPalette.runEmerald : accent)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    Text("• \(workout.durationMinutes)m \(workout.isIndoor ? "In" : "Out")")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+
                     Spacer(minLength: 0)
+
+                    if todayWorkouts.count > 1 {
+                        Text("+\(todayWorkouts.count - 1)")
+                            .font(.system(size: 8, weight: .black, design: .rounded))
+                            .foregroundStyle(WidgetPalette.electricCyan)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
 
                 Text(workout.title)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.85)
-
-                if todayWorkouts.count > 1 {
-                    Text("+\(todayWorkouts.count - 1) more today")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(WidgetPalette.electricCyan)
-                }
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else if let status = todayStatus, (!status.reasons.isEmpty || !status.note.isEmpty) {
             let primaryReason = status.reasons.first
             let badgeColor = primaryReason.map { WidgetPalette.color(hex: $0.badgeHexColor) } ?? .orange
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: primaryReason?.systemImage ?? "moon.zzz.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(badgeColor)
-                        .frame(width: 22, height: 22)
-                        .background(badgeColor.opacity(0.20), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(width: 18, height: 18)
+                        .background(badgeColor.opacity(0.20), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     Text("OFF DAY")
                         .font(.system(size: 9, weight: .black))
                         .foregroundStyle(badgeColor)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Text(status.reasons.isEmpty ? status.note : status.reasons.map(\.shortLabel).joined(separator: " + "))
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.82)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let next = nextAfterToday {
                     Text("Next: \(WidgetPalette.shortDayPrefix(for: next.dayKey, relativeTo: entry.date)) • \(next.title)")
@@ -203,36 +216,39 @@ private struct TodayPlanWidgetView: View {
             }
         } else if let next = nextAfterToday {
             let accent = WidgetPalette.color(for: next.discipline)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("OPEN TODAY • NEXT UP")
-                    .font(.system(size: 8, weight: .black))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("OPEN • NEXT UP")
+                    .font(.system(size: 8.5, weight: .black))
                     .foregroundStyle(WidgetPalette.electricCyan)
 
-                HStack(spacing: 5) {
+                HStack(alignment: .top, spacing: 5) {
                     Image(systemName: next.discipline.systemImage)
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(accent)
+                        .padding(.top, 2)
                     Text(next.title)
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("\(WidgetPalette.shortDayPrefix(for: next.dayKey, relativeTo: entry.date)) • \(next.durationMinutes)m \(next.isIndoor ? "Indoor" : "Outdoor")")
+                Text("\(WidgetPalette.shortDayPrefix(for: next.dayKey, relativeTo: entry.date)) • \(next.durationMinutes)m \(next.isIndoor ? "In" : "Out")")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(.white.opacity(0.66))
                     .lineLimit(1)
             }
         } else if let race = snapshot.nextRace {
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(race.phaseLabel(from: entry.date).uppercased()) PHASE")
-                    .font(.system(size: 8, weight: .black))
+                    .font(.system(size: 8.5, weight: .black))
                     .foregroundStyle(WidgetPalette.raceGold)
                 Text(race.name)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let pace = race.targetPaceLabel {
                     Text("Goal \(race.goalTime) • \(pace)")
                         .font(.system(size: 9, weight: .semibold))
@@ -242,6 +258,7 @@ private struct TodayPlanWidgetView: View {
                     Text("Prep \(race.checklistDone)/\(race.checklistTotal) ready")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.70))
+                        .lineLimit(1)
                 }
             }
         } else {
@@ -257,21 +274,35 @@ private struct TodayPlanWidgetView: View {
         }
     }
 
-    private func dotFill(for status: WidgetWeekDayDot.Status) -> Color {
-        switch status {
+    private func dotAccent(for day: WidgetWeekDayDot) -> Color {
+        if let hex = day.accentHex, !hex.isEmpty {
+            return WidgetPalette.color(hex: hex)
+        }
+        switch day.status {
         case .completed: return WidgetPalette.runEmerald
-        case .offDay: return Color.orange.opacity(0.85)
-        case .planned: return WidgetPalette.electricCyan.opacity(0.32)
+        case .offDay: return Color.orange
+        case .planned: return WidgetPalette.electricCyan
+        case .open: return Color.white.opacity(0.20)
+        }
+    }
+
+    private func dotFill(for day: WidgetWeekDayDot) -> Color {
+        let accent = dotAccent(for: day)
+        switch day.status {
+        case .completed: return accent
+        case .offDay: return accent.opacity(0.85)
+        case .planned: return accent.opacity(0.28)
         case .open: return Color.white.opacity(0.10)
         }
     }
 
-    private func dotStroke(for status: WidgetWeekDayDot.Status) -> Color {
-        switch status {
-        case .completed: return WidgetPalette.runEmerald
-        case .offDay: return Color.orange
-        case .planned: return WidgetPalette.electricCyan.opacity(0.85)
-        case .open: return Color.white.opacity(0.18)
+    private func dotStroke(for day: WidgetWeekDayDot) -> Color {
+        let accent = dotAccent(for: day)
+        switch day.status {
+        case .completed: return accent
+        case .offDay: return accent
+        case .planned: return accent.opacity(0.95)
+        case .open: return Color.white.opacity(0.20)
         }
     }
 }

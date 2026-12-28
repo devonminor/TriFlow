@@ -98,10 +98,15 @@ public struct SettingsView: View {
                 Text("Profile values are read-only here to prevent accidental edits. Tap any row to edit details or view Weight and FTP graphs over time.")
             }
 
-            Section("Units & Language") {
+            Section("Display, Units & Language") {
                 Picker("Measurement Units", selection: $store.settings.unitSystem) {
                     ForEach(UnitSystem.allCases) { unit in
                         Text(unit.shortName).tag(unit)
+                    }
+                }
+                Picker("Race Countdown", selection: $store.settings.raceCountdownFormat) {
+                    ForEach(RaceCountdownFormat.allCases) { fmt in
+                        Text(fmt.displayName).tag(fmt)
                     }
                 }
                 Picker("Language", selection: $store.settings.language) {

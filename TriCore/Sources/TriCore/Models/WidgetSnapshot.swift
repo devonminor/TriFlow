@@ -56,6 +56,14 @@ public struct WidgetRacePulse: Codable, Equatable, Sendable {
         return calendar.dateComponents([.day], from: startRef, to: startRace).day ?? 0
     }
 
+    public func formattedCountdown(
+        format: RaceCountdownFormat,
+        from referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        format.formattedCompact(from: referenceDate, to: date, calendar: calendar)
+    }
+
     public func phaseLabel(from referenceDate: Date = Date(), calendar: Calendar = .current) -> String {
         let days = daysUntil(from: referenceDate, calendar: calendar)
         if days < 0 { return "Done" }
@@ -129,13 +137,16 @@ public struct WidgetWeekDayDot: Codable, Equatable, Identifiable, Sendable {
     public var dayKey: String
     public var weekdayInitial: String
     public var status: Status
+    /// Discipline or off-day accent color hex so each Mon–Sun dot reflects the actual sport scheduled/completed.
+    public var accentHex: String?
 
     public var id: String { dayKey }
 
-    public init(dayKey: String, weekdayInitial: String, status: Status) {
+    public init(dayKey: String, weekdayInitial: String, status: Status, accentHex: String? = nil) {
         self.dayKey = dayKey
         self.weekdayInitial = weekdayInitial
         self.status = status
+        self.accentHex = accentHex
     }
 }
 
@@ -144,6 +155,7 @@ public struct WidgetWeekDayDot: Codable, Equatable, Identifiable, Sendable {
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var generatedAt: Date
     public var unitSystem: UnitSystem
+    public var raceCountdownFormat: RaceCountdownFormat
     public var todayWeather: WorkoutWeatherInfo?
     public var nextRace: WidgetRacePulse?
     public var scheduledWorkouts: [WidgetPlannedSession]
@@ -157,6 +169,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public init(
         generatedAt: Date = Date(),
         unitSystem: UnitSystem = .imperial,
+        raceCountdownFormat: RaceCountdownFormat = .days,
         todayWeather: WorkoutWeatherInfo? = nil,
         nextRace: WidgetRacePulse? = nil,
         scheduledWorkouts: [WidgetPlannedSession] = [],
@@ -169,6 +182,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     ) {
         self.generatedAt = generatedAt
         self.unitSystem = unitSystem
+        self.raceCountdownFormat = raceCountdownFormat
         self.todayWeather = todayWeather
         self.nextRace = nextRace
         self.scheduledWorkouts = scheduledWorkouts
@@ -178,6 +192,22 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.weeklyTotalCompleted = weeklyTotalCompleted
         self.weeklyTotalGoal = max(1, weeklyTotalGoal)
         self.weekDays = weekDays
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.generatedAt = try c.decodeIfPresent(Date.self, forKey: .generatedAt) ?? Date()
+        self.unitSystem = try c.decodeIfPresent(UnitSystem.self, forKey: .unitSystem) ?? .imperial
+        self.raceCountdownFormat = try c.decodeIfPresent(RaceCountdownFormat.self, forKey: .raceCountdownFormat) ?? .days
+        self.todayWeather = try c.decodeIfPresent(WorkoutWeatherInfo.self, forKey: .todayWeather)
+        self.nextRace = try c.decodeIfPresent(WidgetRacePulse.self, forKey: .nextRace)
+        self.scheduledWorkouts = try c.decodeIfPresent([WidgetPlannedSession].self, forKey: .scheduledWorkouts) ?? []
+        self.dayStatuses = try c.decodeIfPresent([CalendarDayStatus].self, forKey: .dayStatuses) ?? []
+        self.coreDisciplines = try c.decodeIfPresent([WidgetDisciplineProgress].self, forKey: .coreDisciplines) ?? []
+        self.supportSessionsCompleted = try c.decodeIfPresent(Int.self, forKey: .supportSessionsCompleted) ?? 0
+        self.weeklyTotalCompleted = try c.decodeIfPresent(Int.self, forKey: .weeklyTotalCompleted) ?? 0
+        self.weeklyTotalGoal = max(1, try c.decodeIfPresent(Int.self, forKey: .weeklyTotalGoal) ?? 12)
+        self.weekDays = try c.decodeIfPresent([WidgetWeekDayDot].self, forKey: .weekDays) ?? []
     }
 
     public var weeklyCompletionFraction: Double {
@@ -254,24 +284,40 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         let totalCompleted = coreDone + supportDone
         let totalGoal = settings.weeklyTargets.totalActiveWeeklyGoal
 
-        // 7-day Mon–Sun dot strip
-        let completedDayKeys = Set(thisWeekCompleted.map { CalendarDayKey.key(for: $0.startDate, calendar: mondayCal) })
-        let plannedDayKeys = Set(scheduledWorkouts.filter { !$0.isCompleted }.map(\.dayKey))
+        // 7-day Mon–Sun dot strip colored by each day's actual discipline (or off-day reason)
+        var completedByDay: [String: TrainingDiscipline] = [:]
+        for session in thisWeekCompleted {
+            let key = CalendarDayKey.key(for: session.startDate, calendar: mondayCal)
+            if completedByDay[key] == nil {
+                completedByDay[key] = session.discipline
+            }
+        }
+        var plannedByDay: [String: TrainingDiscipline] = [:]
+        for workout in scheduledWorkouts where !workout.isCompleted {
+            if plannedByDay[workout.dayKey] == nil {
+                plannedByDay[workout.dayKey] = workout.discipline
+            }
+        }
         let initials = ["M", "T", "W", "T", "F", "S", "S"]
         let weekDots: [WidgetWeekDayDot] = (0..<7).map { offset in
             let d = mondayCal.date(byAdding: .day, value: offset, to: weekStart) ?? weekStart
             let key = CalendarDayKey.key(for: d, calendar: mondayCal)
             let status: WidgetWeekDayDot.Status
-            if completedDayKeys.contains(key) {
+            let accentHex: String?
+            if let doneDisc = completedByDay[key] {
                 status = .completed
+                accentHex = doneDisc.accentHex
             } else if let st = dayStatuses[key], (!st.reasons.isEmpty || !st.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 status = .offDay
-            } else if plannedDayKeys.contains(key) {
+                accentHex = st.reasons.first?.badgeHexColor ?? "#F97316"
+            } else if let planDisc = plannedByDay[key] {
                 status = .planned
+                accentHex = planDisc.accentHex
             } else {
                 status = .open
+                accentHex = nil
             }
-            return WidgetWeekDayDot(dayKey: key, weekdayInitial: initials[offset], status: status)
+            return WidgetWeekDayDot(dayKey: key, weekdayInitial: initials[offset], status: status, accentHex: accentHex)
         }
 
         // Next upcoming race (including race day)
@@ -325,6 +371,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return WidgetSnapshot(
             generatedAt: referenceDate,
             unitSystem: settings.unitSystem,
+            raceCountdownFormat: settings.raceCountdownFormat,
             todayWeather: todayWeather,
             nextRace: racePulse,
             scheduledWorkouts: upcomingSessions,
@@ -348,12 +395,22 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
         let initials = ["M", "T", "W", "T", "F", "S", "S"]
         let statuses: [WidgetWeekDayDot.Status] = [.completed, .completed, .completed, .planned, .planned, .open, .open]
+        let accentHexes: [String?] = [
+            TrainingDiscipline.cycling.accentHex,
+            TrainingDiscipline.running.accentHex,
+            TrainingDiscipline.swimming.accentHex,
+            TrainingDiscipline.lifting.accentHex,
+            TrainingDiscipline.cycling.accentHex,
+            nil,
+            nil
+        ]
         let dots = (0..<7).map { idx -> WidgetWeekDayDot in
             let d = cal.date(byAdding: .day, value: idx - 2, to: referenceDate) ?? referenceDate
             return WidgetWeekDayDot(
                 dayKey: CalendarDayKey.key(for: d, calendar: cal),
                 weekdayInitial: initials[idx],
-                status: statuses[idx]
+                status: statuses[idx],
+                accentHex: accentHexes[idx]
             )
         }
 

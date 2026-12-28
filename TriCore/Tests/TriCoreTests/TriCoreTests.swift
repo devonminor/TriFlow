@@ -823,6 +823,7 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(snap.weeklyTotalGoal, 12)
         XCTAssertEqual(snap.weekDays.count, 7)
         XCTAssertEqual(snap.weekDays[0].status, .completed) // Mon
+        XCTAssertEqual(snap.weekDays[0].accentHex, TrainingDiscipline.cycling.accentHex)
         XCTAssertEqual(snap.weekDays[1].status, .completed) // Tue
         XCTAssertEqual(snap.weekDays[2].status, .completed) // Wed
         XCTAssertEqual(snap.weekDays[3].status, .offDay)    // Thu (marked rest day)
@@ -830,7 +831,17 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(snap.nextUpcomingWorkout(from: wednesday, excludeToday: true, calendar: cal)?.title, "Tempo 4 mi")
         XCTAssertEqual(snap.nextRace?.name, "NYCRuns Half Marathon")
         XCTAssertEqual(snap.nextRace?.daysUntil(from: wednesday, calendar: cal), 116)
+        XCTAssertEqual(snap.nextRace?.formattedCountdown(format: .days, from: wednesday, calendar: cal), "116d")
+        XCTAssertEqual(snap.nextRace?.formattedCountdown(format: .monthsAndDays, from: wednesday, calendar: cal), "3mo 26d")
         XCTAssertEqual(snap.nextRace?.targetPaceLabel, "9:09 /mi")
+
+        // RaceCountdownFormat expanded & edge-case checks
+        let dec28 = try XCTUnwrap(CalendarDayKey.date(from: "2026-12-28", calendar: cal))
+        let apr25 = try XCTUnwrap(CalendarDayKey.date(from: "2027-04-25", calendar: cal))
+        XCTAssertEqual(RaceCountdownFormat.days.formattedCompact(from: dec28, to: apr25, calendar: cal), "118d")
+        XCTAssertEqual(RaceCountdownFormat.monthsAndDays.formattedCompact(from: dec28, to: apr25, calendar: cal), "3mo 28d")
+        XCTAssertEqual(RaceCountdownFormat.monthsAndDays.formattedExpanded(from: dec28, to: apr25, calendar: cal).primary, "3m 28d")
+        XCTAssertEqual(RaceCountdownFormat.days.formattedCompact(from: apr25, to: apr25, calendar: cal), "GO")
 
         // Codable round-trip
         let encoded = try JSONEncoder().encode(snap)

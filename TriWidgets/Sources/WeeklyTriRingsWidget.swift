@@ -21,6 +21,7 @@ struct WeeklyTriRingsWidget: Widget {
         .configurationDisplayName("Weekly Tri-Rings & Next Up")
         .description("Track Bike, Run, Swim & Strength weekly targets alongside your next workout in a 2×2 tile.")
         .supportedFamilies([.systemSmall])
+        .contentMarginsDisabled()
     }
 }
 
@@ -48,38 +49,38 @@ private struct WeeklyTriRingsWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             // Top Header: Weekly Total + Support/Race Badge
             HStack(alignment: .center, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 2.5) {
                     Text("\(snapshot.weeklyTotalCompleted)")
                         .font(.system(size: 16, weight: .black, design: .rounded).monospacedDigit())
                         .foregroundStyle(.white)
                     Text("/\(snapshot.weeklyTotalGoal) WK")
                         .font(.system(size: 9, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.60))
+                        .foregroundStyle(.white.opacity(0.62))
                 }
+                .fixedSize(horizontal: true, vertical: false)
 
                 Spacer(minLength: 2)
 
                 if snapshot.supportSessionsCompleted > 0 {
                     Text("+\(snapshot.supportSessionsCompleted) SUP")
-                        .font(.system(size: 8, weight: .black, design: .rounded))
+                        .font(.system(size: 8.5, weight: .black, design: .rounded))
                         .foregroundStyle(Color(red: 0.08, green: 0.72, blue: 0.65))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
                         .background(Color(red: 0.08, green: 0.72, blue: 0.65).opacity(0.20), in: Capsule())
-                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 } else if let race = snapshot.nextRace {
-                    let days = max(0, race.daysUntil(from: entry.date))
-                    HStack(spacing: 2) {
+                    HStack(spacing: 2.5) {
                         Image(systemName: "flag.checkered")
                             .font(.system(size: 7.5, weight: .bold))
-                        Text("\(days)d")
+                        Text(race.formattedCountdown(format: snapshot.raceCountdownFormat, from: entry.date))
                             .font(.system(size: 8.5, weight: .black, design: .rounded).monospacedDigit())
                     }
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
                     .background(WidgetPalette.raceGold, in: Capsule())
-                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
@@ -107,14 +108,17 @@ private struct WeeklyTriRingsWidgetView: View {
                         .lineLimit(1)
                 }
             } else if let race = snapshot.nextRace {
-                let days = max(0, race.daysUntil(from: entry.date))
                 HStack(spacing: 4) {
                     Image(systemName: "flag.checkered")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(WidgetPalette.raceGold)
-                    Text("\(race.name) (\(days)d)")
-                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(race.formattedCountdown(format: snapshot.raceCountdownFormat, from: entry.date))
+                        .font(.system(size: 9.5, weight: .black, design: .rounded).monospacedDigit())
                         .foregroundStyle(WidgetPalette.raceGold)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text("• \(race.name)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(1)
                 }
             } else {
@@ -124,6 +128,7 @@ private struct WeeklyTriRingsWidgetView: View {
                     .lineLimit(1)
             }
         }
+        .padding(11)
         .widgetURL(TriFlowWidgetConstants.deepLinkTrainingURL)
     }
 
