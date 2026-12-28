@@ -63,6 +63,38 @@ targets:
       - package: TriCore
       - target: TriFlowWatch
         platformFilter: iOS
+      - target: TriFlowWidgets
+        platformFilter: iOS
+        embed: true
+
+  TriFlowWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TriWidgets/Sources
+    info:
+      path: TriWidgets/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: TriFlow Widgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: TriWidgets/Resources/TriFlowWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.devonminor.triflow
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.devonminor.triflow.widgets
+        SWIFT_VERSION: "5.10"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 28BLN26MRZ
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - package: TriCore
 
   TriFlowWatch:
     type: application
@@ -114,6 +146,14 @@ schemes:
     build:
       targets:
         TriFlowWatch: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  TriFlowWidgets:
+    build:
+      targets:
+        TriFlowWidgets: all
     run:
       config: Debug
     archive:

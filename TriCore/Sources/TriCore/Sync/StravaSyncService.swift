@@ -45,6 +45,9 @@ public final class StravaSyncService: NSObject, ObservableObject {
 
     public static let callbackScheme = "triflow"
     public static let redirectURI = "triflow://strava-callback"
+    #if canImport(AuthenticationServices) && !os(watchOS)
+    public var presentationAnchorProvider: (() -> ASPresentationAnchor)?
+    #endif
 
     @Published public var clientID: String = ""
     @Published public var clientSecret: String = ""
@@ -291,18 +294,9 @@ public final class StravaSyncService: NSObject, ObservableObject {
 #if canImport(AuthenticationServices) && !os(watchOS)
 extension StravaSyncService: ASWebAuthenticationPresentationContextProviding {
     nonisolated public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        #if os(iOS)
         return MainActor.assumeIsolated {
-            UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows)
-                .first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+            self.presentationAnchorProvider?() ?? ASPresentationAnchor()
         }
-        #elseif os(macOS)
-        return MainActor.assumeIsolated {
-            NSApplication.shared.keyWindow ?? ASPresentationAnchor()
-        }
-        #endif
     }
 }
 #endif

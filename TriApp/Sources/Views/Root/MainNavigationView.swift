@@ -66,13 +66,17 @@ public struct MainNavigationView: View {
             store.handleIncomingURL(url)
         }
         .task {
+            store.publishWidgetSnapshot()
             if store.cloudSync.isConfigured && store.cloudSync.autoSyncEnabled {
                 await store.syncWithCloudMCP(forceLocalCalendar: false)
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active && store.cloudSync.isConfigured && store.cloudSync.autoSyncEnabled {
-                Task { await store.syncWithCloudMCP(forceLocalCalendar: false) }
+            if newPhase == .active {
+                store.publishWidgetSnapshot()
+                if store.cloudSync.isConfigured && store.cloudSync.autoSyncEnabled {
+                    Task { await store.syncWithCloudMCP(forceLocalCalendar: false) }
+                }
             }
         }
     }

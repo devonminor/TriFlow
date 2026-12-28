@@ -200,15 +200,48 @@ public struct TriathlonDashboardView: View {
             }
         }
         .onAppear {
+            syncSavedRidesForWidgets()
             if let capActivity = store.visualCaptureActivity {
                 selectedActivity = capActivity
             } else if let capDay = store.visualCaptureDayKey {
                 selectedDayKey = CalendarDaySelection(id: capDay)
+            } else if let deepDay = store.deepLinkDayKey {
+                selectedDayKey = CalendarDaySelection(id: deepDay)
+                store.deepLinkDayKey = nil
+            }
+        }
+        .onChange(of: savedRides.count) { _, _ in
+            syncSavedRidesForWidgets()
+        }
+        .onChange(of: store.deepLinkDayKey) { _, newDay in
+            if let newDay {
+                selectedDayKey = CalendarDaySelection(id: newDay)
+                store.deepLinkDayKey = nil
             }
         }
         .task {
             await refreshAppleHealth()
         }
+    }
+
+    private func syncSavedRidesForWidgets() {
+        let converted: [MultiSportSession] = savedRides.map { ride in
+            let estimatedKcal = (Double(ride.averagePowerWatts) * ride.durationSeconds) / 1000.0
+            return MultiSportSession(
+                id: ride.id,
+                discipline: .cycling,
+                title: ride.title,
+                startDate: ride.startDate,
+                durationSeconds: ride.durationSeconds,
+                distanceMeters: ride.distanceMeters,
+                activeCalories: estimatedKcal > 1 ? estimatedKcal : nil,
+                averagePowerWatts: ride.averagePowerWatts,
+                effortScore: ride.effortScore,
+                source: "TriFlow",
+                isIndoor: true
+            )
+        }
+        store.latestSavedRideSessions = converted
     }
 
     // MARK: - Option D Top Bar: Race Countdown & Compact Athlete Strip

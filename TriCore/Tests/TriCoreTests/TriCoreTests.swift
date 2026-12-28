@@ -759,6 +759,84 @@ final class TriCoreTests: XCTestCase {
         let redecoded = try JSONDecoder().decode(AthleteSettings.self, from: reencoded)
         XCTAssertEqual(redecoded.coachVoiceStyle, .coachMaya)
     }
+
+    func testWidgetSnapshotAggregationAndRoundTrip() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Wednesday, Dec 30, 2026
+        let wednesday = try XCTUnwrap(CalendarDayKey.date(from: "2026-12-30", calendar: cal))
+        let monday = try XCTUnwrap(CalendarDayKey.date(from: "2026-12-28", calendar: cal))
+        let tuesday = try XCTUnwrap(CalendarDayKey.date(from: "2026-12-29", calendar: cal))
+        let thursdayKey = "2026-12-31"
+        let todayKey = "2026-12-30"
+
+        let settings = AthleteSettings(
+            unitSystem: .imperial,
+            weeklyTargets: WeeklyTrainingTargets(
+                strengthSessionsPerWeek: 4,
+                swimSessionsPerWeek: 3,
+                runSessionsPerWeek: 3,
+                bikeSessionsPerWeek: 2,
+                enabledSupportDisciplines: [.mobility, .pilates]
+            )
+        )
+
+        let completed: [MultiSportSession] = [
+            MultiSportSession(discipline: .cycling, title: "Sweet Spot", startDate: monday, durationSeconds: 3600),
+            MultiSportSession(discipline: .running, title: "Easy 5K", startDate: tuesday, durationSeconds: 1800),
+            MultiSportSession(discipline: .lifting, title: "Upper Body", startDate: tuesday, durationSeconds: 2700),
+            MultiSportSession(discipline: .mobility, title: "Hip Flow", startDate: wednesday, durationSeconds: 1200)
+        ]
+
+        let scheduled: [ScheduledWorkout] = [
+            ScheduledWorkout(dayKey: todayKey, discipline: .swimming, title: "Pool 1800 yd", plannedDurationMinutes: 40, isIndoor: true),
+            ScheduledWorkout(dayKey: thursdayKey, discipline: .running, title: "Tempo 4 mi", plannedDurationMinutes: 35, isIndoor: false)
+        ]
+
+        let races: [ScheduledRace] = [
+            ScheduledRace(dayKey: "2027-04-25", name: "NYCRuns Half Marathon", category: .halfMarathon, priority: "A", goalTime: "2:00:00")
+        ]
+
+        let weather = WorkoutWeatherInfo(
+            temperatureCelsius: 10.0,
+            conditionText: "Clear",
+            conditionSymbol: "sun.max.fill"
+        )
+
+        let snap = WidgetSnapshot.build(
+            settings: settings,
+            completedSessions: completed,
+            scheduledWorkouts: scheduled,
+            dayStatuses: [thursdayKey: CalendarDayStatus(dayKey: thursdayKey, reasons: [.restDay])],
+            scheduledRaces: races,
+            todayWeather: weather,
+            referenceDate: wednesday,
+            calendar: cal
+        )
+
+        XCTAssertEqual(snap.coreDisciplines.count, 4)
+        XCTAssertEqual(snap.coreDisciplines.first(where: { $0.discipline == .cycling })?.completed, 1)
+        XCTAssertEqual(snap.coreDisciplines.first(where: { $0.discipline == .running })?.completed, 1)
+        XCTAssertEqual(snap.coreDisciplines.first(where: { $0.discipline == .lifting })?.completed, 1)
+        XCTAssertEqual(snap.supportSessionsCompleted, 1)
+        XCTAssertEqual(snap.weeklyTotalCompleted, 4)
+        XCTAssertEqual(snap.weeklyTotalGoal, 12)
+        XCTAssertEqual(snap.weekDays.count, 7)
+        XCTAssertEqual(snap.weekDays[0].status, .completed) // Mon
+        XCTAssertEqual(snap.weekDays[1].status, .completed) // Tue
+        XCTAssertEqual(snap.weekDays[2].status, .completed) // Wed
+        XCTAssertEqual(snap.weekDays[3].status, .offDay)    // Thu (marked rest day)
+        XCTAssertEqual(snap.workouts(on: wednesday, calendar: cal).first?.title, "Pool 1800 yd")
+        XCTAssertEqual(snap.nextUpcomingWorkout(from: wednesday, excludeToday: true, calendar: cal)?.title, "Tempo 4 mi")
+        XCTAssertEqual(snap.nextRace?.name, "NYCRuns Half Marathon")
+        XCTAssertEqual(snap.nextRace?.daysUntil(from: wednesday, calendar: cal), 116)
+        XCTAssertEqual(snap.nextRace?.targetPaceLabel, "9:09 /mi")
+
+        // Codable round-trip
+        let encoded = try JSONEncoder().encode(snap)
+        let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: encoded)
+        XCTAssertEqual(decoded, snap)
+    }
 }
 
 

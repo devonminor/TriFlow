@@ -2,6 +2,14 @@ import Foundation
 import SwiftUI
 import SwiftData
 import TriCore
+#if canImport(AuthenticationServices) && !os(watchOS)
+import AuthenticationServices
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+#endif
 
 /// Shared app-level coordinator wiring settings, BLE sensors, ride engine, HealthKit, Strava, and Apple Watch.
 @MainActor
@@ -32,6 +40,7 @@ public final class TriFlowStore: ObservableObject {
             } else if settings.allowSimulatedTrainer && sensorManager.trainerState != .connected && !sensorManager.useSimulator {
                 sensorManager.useSimulator = true
             }
+            publishWidgetSnapshot()
         }
     }
 
@@ -54,15 +63,31 @@ public final class TriFlowStore: ObservableObject {
     @Published public var selectedTab: AppSection = .dashboard
     @Published public var globalToast: String?
     @Published public var healthWorkouts: [MultiSportSession] = [] {
-        didSet { scheduleCloudSync(forceLocalCalendar: false) }
+        didSet {
+            scheduleCloudSync(forceLocalCalendar: false)
+            publishWidgetSnapshot()
+        }
     }
-    @Published public var manualSessions: [MultiSportSession] = []
+    @Published public var manualSessions: [MultiSportSession] = [] {
+        didSet { publishWidgetSnapshot() }
+    }
+    /// Mirrored indoor cycling rides from SwiftData so Home Screen widgets include all KICKR rides.
+    @Published public var latestSavedRideSessions: [MultiSportSession] = [] {
+        didSet {
+            if oldValue != latestSavedRideSessions {
+                publishWidgetSnapshot()
+            }
+        }
+    }
+    /// Deep-link target day key (`YYYY-MM-DD`) opened when tapping Today's Plan widget.
+    @Published public var deepLinkDayKey: String?
 
     /// Past & future calendar day statuses (Vacation, Sick, Not Feeling It / Burnt Out, Rest Day, etc.), keyed by YYYY-MM-DD.
     @Published public var calendarDayStatuses: [String: CalendarDayStatus] = [:] {
         didSet {
             saveCalendarDayStatuses()
             if !isApplyingCloudCalendar { scheduleCloudSync(forceLocalCalendar: true) }
+            publishWidgetSnapshot()
         }
     }
 
@@ -71,6 +96,7 @@ public final class TriFlowStore: ObservableObject {
         didSet {
             saveScheduledWorkouts()
             if !isApplyingCloudCalendar { scheduleCloudSync(forceLocalCalendar: true) }
+            publishWidgetSnapshot()
         }
     }
 
@@ -79,6 +105,7 @@ public final class TriFlowStore: ObservableObject {
         didSet {
             saveScheduledRaces()
             if !isApplyingCloudCalendar { scheduleCloudSync(forceLocalCalendar: true) }
+            publishWidgetSnapshot()
         }
     }
 
@@ -153,8 +180,26 @@ public final class TriFlowStore: ObservableObject {
         audio.preferredLanguageCode = loadedSettings.language.rawValue
         self.rideAudioService = audio
         self.healthKitService = HealthKitSyncService()
-        self.stravaService = StravaSyncService()
-        self.spotifyService = SpotifyPlaybackService()
+        let strava = StravaSyncService()
+        let spotify = SpotifyPlaybackService()
+        #if canImport(AuthenticationServices) && !os(watchOS)
+        let anchorProvider: () -> ASPresentationAnchor = {
+            #if os(iOS)
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+            #elseif os(macOS)
+            NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first ?? ASPresentationAnchor()
+            #else
+            ASPresentationAnchor()
+            #endif
+        }
+        strava.presentationAnchorProvider = anchorProvider
+        spotify.presentationAnchorProvider = anchorProvider
+        #endif
+        self.stravaService = strava
+        self.spotifyService = spotify
         self.watchBridge = WatchConnectivityBridge()
         self.appleFitnessSync = AppleFitnessWorkoutSyncService()
         self.localAPIServer = TriFlowLocalAPIServer()
@@ -599,15 +644,38 @@ public final class TriFlowStore: ObservableObject {
         showToast("Logged weight entry")
     }
 
+    public func publishWidgetSnapshot() {
+        let allCompleted = healthWorkouts + manualSessions + latestSavedRideSessions
+        WidgetSnapshotBridge.shared.publishSnapshot(
+            settings: settings,
+            completedSessions: allCompleted,
+            scheduledWorkouts: scheduledWorkouts,
+            dayStatuses: calendarDayStatuses,
+            scheduledRaces: scheduledRaces
+        )
+    }
+
     public func handleIncomingURL(_ url: URL) {
         guard url.scheme?.lowercased() == "triflow" else { return }
-        if url.host?.lowercased() == "schedule" {
+        let host = url.host?.lowercased() ?? ""
+        if host == "schedule" {
             do {
                 let parsed = try AIScheduleImporter.parseDeepLink(url)
                 selectedTab = .dashboard
                 importAIScheduleWithAudit(parsed, sourceChannel: "Deep Link")
             } catch {
                 showToast(error.localizedDescription)
+            }
+        } else if host == "widget" {
+            let route = url.pathComponents.dropFirst().first?.lowercased() ?? ""
+            switch route {
+            case "today":
+                selectedTab = .dashboard
+                deepLinkDayKey = CalendarDayKey.key(for: Date())
+            case "ride":
+                selectedTab = .ride
+            default:
+                selectedTab = .dashboard
             }
         }
     }

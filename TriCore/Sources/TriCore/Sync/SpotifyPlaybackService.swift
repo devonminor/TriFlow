@@ -576,6 +576,10 @@ public struct SpotifyConnectDevice: Identifiable, Hashable, Sendable {
 /// - Playing all 16 official Runna playlists (`p8u4bg39u8ew4b58wtkpj73f8`) & curated Cycling albums
 @MainActor
 public final class SpotifyPlaybackService: NSObject, ObservableObject {
+    #if canImport(AuthenticationServices) && !os(watchOS)
+    public var presentationAnchorProvider: (() -> ASPresentationAnchor)?
+    #endif
+
     public enum SpotifyError: Error, LocalizedError {
         case missingClientID
         case notConnected
@@ -1454,16 +1458,7 @@ public final class SpotifyPlaybackService: NSObject, ObservableObject {
 #if canImport(AuthenticationServices) && !os(watchOS)
 extension SpotifyPlaybackService: ASWebAuthenticationPresentationContextProviding {
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        #if os(iOS)
-        return UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow) ?? ASPresentationAnchor()
-        #elseif os(macOS)
-        return NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first ?? ASPresentationAnchor()
-        #else
-        return ASPresentationAnchor()
-        #endif
+        return presentationAnchorProvider?() ?? ASPresentationAnchor()
     }
 }
 #endif
