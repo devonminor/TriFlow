@@ -322,7 +322,9 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             thisWeekScheduled.filter { !$0.discipline.isCoreTriathlon }.map(\.discipline)
         )
         let supportDone = supportDisciplinesThisWeek
-            .filter { enabledSupport.contains($0) || thisWeekScheduled.contains(where: { w in w.discipline == $0 }) }
+            .filter { disc in
+                enabledSupport.contains(disc) || thisWeekScheduled.contains(where: { $0.discipline == disc })
+            }
             .reduce(0) { acc, disc in
                 let logged = thisWeekCompleted.filter { $0.discipline == disc }.count
                 let checkedOff = thisWeekScheduled.filter { $0.discipline == disc && $0.isCompleted }.count
