@@ -27,7 +27,19 @@ jobs:
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
           echo "/usr/local/bin" >> "$GITHUB_PATH"
           if ! command -v xcodegen >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+            XCG_DIR="$RUNNER_TEMP/xcodegen-dl"
+            XCG_PREFIX="$RUNNER_TEMP/xcodegen-prefix"
+            mkdir -p "$XCG_DIR" "$XCG_PREFIX"
+            if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o "$XCG_DIR/xcodegen.zip" \
+              && unzip -q "$XCG_DIR/xcodegen.zip" -d "$XCG_DIR" \
+              && bash "$XCG_DIR/xcodegen/install.sh" "$XCG_PREFIX" \
+              && [ -x "$XCG_PREFIX/bin/xcodegen" ]; then
+              echo "$XCG_PREFIX/bin" >> "$GITHUB_PATH"
+              export PATH="$XCG_PREFIX/bin:$PATH"
+              xcodegen --version
+            else
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+            fi
           fi
           rm -rf build
 
