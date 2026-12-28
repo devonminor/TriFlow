@@ -282,7 +282,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
         let racePulse: WidgetRacePulse? = upcomingRace.map { race in
             let items = race.effectiveChecklist
-            let doneCount = items.filter(\.isCompleted).count
+            let doneCount = items.filter { $0.isDone }.count
             return WidgetRacePulse(
                 id: race.id,
                 name: race.name,
