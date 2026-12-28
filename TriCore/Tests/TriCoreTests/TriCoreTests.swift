@@ -820,12 +820,17 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(snap.coreDisciplines.first(where: { $0.discipline == .lifting })?.completed, 1)
         XCTAssertEqual(snap.supportSessionsCompleted, 1)
         XCTAssertEqual(snap.weeklyTotalCompleted, 4)
-        XCTAssertEqual(snap.weeklyTotalGoal, 12)
+        XCTAssertEqual(snap.weeklyTotalGoal, 2) // 2 scheduled workouts this week
         XCTAssertEqual(snap.weekDays.count, 7)
         XCTAssertEqual(snap.weekDays[0].status, .completed) // Mon
         XCTAssertEqual(snap.weekDays[0].accentHex, TrainingDiscipline.cycling.accentHex)
-        XCTAssertEqual(snap.weekDays[1].status, .completed) // Tue
-        XCTAssertEqual(snap.weekDays[2].status, .completed) // Wed
+        XCTAssertEqual(snap.weekDays[0].slices.count, 1)
+        XCTAssertEqual(snap.weekDays[1].status, .completed) // Tue (2 completed sessions -> 2 filled halves)
+        XCTAssertEqual(snap.weekDays[1].slices.count, 2)
+        XCTAssertTrue(snap.weekDays[1].slices.allSatisfy(\.isCompleted))
+        XCTAssertEqual(snap.weekDays[2].status, .completed) // Wed (1 completed + 1 scheduled incomplete -> 1/2 shaded)
+        XCTAssertEqual(snap.weekDays[2].slices.count, 2)
+        XCTAssertEqual(snap.weekDays[2].slices.filter(\.isCompleted).count, 1)
         XCTAssertEqual(snap.weekDays[3].status, .offDay)    // Thu (marked rest day)
         XCTAssertEqual(snap.workouts(on: wednesday, calendar: cal).first?.title, "Pool 1800 yd")
         XCTAssertEqual(snap.nextUpcomingWorkout(from: wednesday, excludeToday: true, calendar: cal)?.title, "Tempo 4 mi")
@@ -834,6 +839,41 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(snap.nextRace?.formattedCountdown(format: .days, from: wednesday, calendar: cal), "116d")
         XCTAssertEqual(snap.nextRace?.formattedCountdown(format: .monthsAndDays, from: wednesday, calendar: cal), "3mo 26d")
         XCTAssertEqual(snap.nextRace?.targetPaceLabel, "9:09 /mi")
+
+        // Multi-workout slices: thirds (1/3 done) & quarters (2/4 done)
+        let friday = try XCTUnwrap(cal.date(byAdding: .day, value: 4, to: monday))
+        let fridayKey = CalendarDayKey.key(for: friday, calendar: cal)
+        let saturday = try XCTUnwrap(cal.date(byAdding: .day, value: 5, to: monday))
+        let saturdayKey = CalendarDayKey.key(for: saturday, calendar: cal)
+        let multiScheduled: [ScheduledWorkout] = [
+            ScheduledWorkout(dayKey: fridayKey, discipline: .cycling, title: "Morning Bike", plannedDurationMinutes: 45, isIndoor: true),
+            ScheduledWorkout(dayKey: fridayKey, discipline: .running, title: "Brick Run", plannedDurationMinutes: 25, isIndoor: false),
+            ScheduledWorkout(dayKey: fridayKey, discipline: .lifting, title: "Core Strength", plannedDurationMinutes: 30, isIndoor: true),
+            ScheduledWorkout(dayKey: saturdayKey, discipline: .swimming, title: "Pool", plannedDurationMinutes: 40, isIndoor: true, isCompleted: true),
+            ScheduledWorkout(dayKey: saturdayKey, discipline: .cycling, title: "Endurance Ride", plannedDurationMinutes: 90, isIndoor: false),
+            ScheduledWorkout(dayKey: saturdayKey, discipline: .running, title: "Easy Jog", plannedDurationMinutes: 30, isIndoor: false),
+            ScheduledWorkout(dayKey: saturdayKey, discipline: .mobility, title: "Stretch", plannedDurationMinutes: 20, isIndoor: true)
+        ]
+        let multiCompleted: [MultiSportSession] = [
+            MultiSportSession(discipline: .cycling, title: "Morning Bike", startDate: friday, durationSeconds: 2700),
+            MultiSportSession(discipline: .running, title: "Easy Jog", startDate: saturday, durationSeconds: 1800)
+        ]
+        let multiSnap = WidgetSnapshot.build(
+            settings: settings,
+            completedSessions: multiCompleted,
+            scheduledWorkouts: multiScheduled,
+            dayStatuses: [:],
+            scheduledRaces: [],
+            todayWeather: nil,
+            referenceDate: friday,
+            calendar: cal
+        )
+        XCTAssertEqual(multiSnap.weeklyTotalGoal, 7)
+        XCTAssertEqual(multiSnap.weeklyTotalCompleted, 3)
+        XCTAssertEqual(multiSnap.weekDays[4].slices.count, 3) // Fri thirds
+        XCTAssertEqual(multiSnap.weekDays[4].slices.filter(\.isCompleted).count, 1) // Only Cycling shaded
+        XCTAssertEqual(multiSnap.weekDays[5].slices.count, 4) // Sat quarters
+        XCTAssertEqual(multiSnap.weekDays[5].slices.filter(\.isCompleted).count, 2) // Pool + Easy Jog shaded
 
         // RaceCountdownFormat expanded & edge-case checks
         let dec28 = try XCTUnwrap(CalendarDayKey.date(from: "2026-12-28", calendar: cal))

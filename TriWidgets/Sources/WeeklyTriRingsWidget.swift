@@ -38,10 +38,10 @@ private struct WeeklyTriRingsWidgetView: View {
             return Array(snapshot.coreDisciplines.prefix(4))
         }
         return [
-            WidgetDisciplineProgress(discipline: .cycling, completed: 0, target: 2),
-            WidgetDisciplineProgress(discipline: .running, completed: 0, target: 3),
-            WidgetDisciplineProgress(discipline: .swimming, completed: 0, target: 3),
-            WidgetDisciplineProgress(discipline: .lifting, completed: 0, target: 4)
+            WidgetDisciplineProgress(discipline: .cycling, completed: 0, target: 0),
+            WidgetDisciplineProgress(discipline: .running, completed: 0, target: 0),
+            WidgetDisciplineProgress(discipline: .swimming, completed: 0, target: 0),
+            WidgetDisciplineProgress(discipline: .lifting, completed: 0, target: 0)
         ]
     }
 

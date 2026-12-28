@@ -2,8 +2,43 @@ import Foundation
 import CoreLocation
 import TriCore
 
+public struct HourlyWeatherPoint: Identifiable, Equatable, Sendable {
+    public let hour: Int // 0...23
+    public let temperatureCelsius: Double
+    public let precipitationChancePercent: Int?
+    public let windSpeedKph: Double?
+    public let conditionText: String
+    public let conditionSymbol: String
+
+    public var id: Int { hour }
+
+    public var shortHourLabel: String {
+        switch hour {
+        case 0: return "12a"
+        case 1...11: return "\(hour)a"
+        case 12: return "12p"
+        default: return "\(hour - 12)p"
+        }
+    }
+
+    public func formattedCompactTemperature(unitSystem: UnitSystem) -> String {
+        if unitSystem == .imperial {
+            return "\(Int((temperatureCelsius * 9.0 / 5.0 + 32.0).rounded()))°"
+        }
+        return "\(Int(temperatureCelsius.rounded()))°"
+    }
+
+    public func formattedCompactWind(unitSystem: UnitSystem) -> String? {
+        guard let kph = windSpeedKph else { return nil }
+        if unitSystem == .imperial {
+            return "\(Int((kph * 0.621371).rounded())) mph"
+        }
+        return "\(Int(kph.rounded())) km/h"
+    }
+}
+
 /// Lightweight zero-API-key outdoor weather lookup service backed by Open-Meteo:
-/// - Fetches daily outdoor weather forecasts (today through +14 days) for future calendar days & scheduled workouts
+/// - Fetches daily + hour-by-hour outdoor weather forecasts (today through +14 days) for calendar days & scheduled workouts
 /// - Fetches historical hourly outdoor weather for past workouts when Apple Health didn't attach weather metadata
 @MainActor
 public final class WorkoutWeatherService: ObservableObject {
@@ -13,9 +48,78 @@ public final class WorkoutWeatherService: ObservableObject {
     public static let defaultCoordinate = CLLocationCoordinate2D(latitude: 40.6602, longitude: -73.9690)
 
     private var forecastCache: [String: WorkoutWeatherInfo] = [:]
+    private var hourlyCache: [String: [HourlyWeatherPoint]] = [:]
     private var pastCache: [String: WorkoutWeatherInfo] = [:]
 
     private init() {}
+
+    /// Fetches hour-by-hour outdoor weather (24 hours, 0...23) for a `YYYY-MM-DD` date.
+    public func hourlyWeatherForDayKey(
+        _ dayKey: String,
+        coordinate: CLLocationCoordinate2D? = nil
+    ) async -> [HourlyWeatherPoint] {
+        if let cached = hourlyCache[dayKey] {
+            return cached
+        }
+        guard let targetDate = CalendarDayKey.date(from: dayKey) else { return [] }
+        let coord = coordinate ?? Self.defaultCoordinate
+        let daysDelta = Calendar.current.dateComponents(
+            [.day],
+            from: Calendar.current.startOfDay(for: Date()),
+            to: Calendar.current.startOfDay(for: targetDate)
+        ).day ?? 0
+
+        guard daysDelta <= 15 && daysDelta >= -3650 else { return [] }
+
+        let urlString: String
+        if daysDelta >= -2 {
+            urlString = String(
+                format: "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m&start_date=%@&end_date=%@&timezone=auto",
+                coord.latitude, coord.longitude, dayKey, dayKey
+            )
+        } else {
+            urlString = String(
+                format: "https://archive-api.open-meteo.com/v1/archive?latitude=%.4f&longitude=%.4f&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m&start_date=%@&end_date=%@&timezone=auto",
+                coord.latitude, coord.longitude, dayKey, dayKey
+            )
+        }
+
+        guard let url = URL(string: urlString) else { return [] }
+        do {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 12
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let hourly = json["hourly"] as? [String: Any] else {
+                return []
+            }
+
+            let temps = (hourly["temperature_2m"] as? [Double]) ?? []
+            let codes = (hourly["weather_code"] as? [Int]) ?? []
+            let precips = (hourly["precipitation_probability"] as? [Int]) ?? []
+            let winds = (hourly["wind_speed_10m"] as? [Double]) ?? []
+
+            let count = min(24, temps.count)
+            guard count > 0 else { return [] }
+            let points: [HourlyWeatherPoint] = (0..<count).map { hour in
+                let code = hour < codes.count ? codes[hour] : 0
+                let (condText, condSym) = Self.describeWMO(code)
+                return HourlyWeatherPoint(
+                    hour: hour,
+                    temperatureCelsius: temps[hour],
+                    precipitationChancePercent: hour < precips.count ? precips[hour] : nil,
+                    windSpeedKph: hour < winds.count ? winds[hour] : nil,
+                    conditionText: condText,
+                    conditionSymbol: condSym
+                )
+            }
+            hourlyCache[dayKey] = points
+            return points
+        } catch {
+            return []
+        }
+    }
 
     /// Fetches daily outdoor weather forecast for a `YYYY-MM-DD` date (supports today through +14 days, or past dates).
     public func weatherForDayKey(

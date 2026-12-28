@@ -70,14 +70,31 @@ public struct TriathlonDashboardView: View {
         return MultiSportSession.deduplicated(combined)
     }
 
-    private var startOfCurrentWeek: Date {
-        let cal = Calendar.current
-        let comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: Date())
-        return cal.date(from: comps) ?? Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+    private var currentWeekInterval: (start: Date, endExclusive: Date, startKey: String, endKeyInclusive: String) {
+        var mondayCal = Calendar.current
+        mondayCal.firstWeekday = 2
+        let startOfToday = mondayCal.startOfDay(for: Date())
+        let weekday = mondayCal.component(.weekday, from: startOfToday)
+        let daysFromMonday = (weekday + 5) % 7
+        let weekStart = mondayCal.date(byAdding: .day, value: -daysFromMonday, to: startOfToday) ?? startOfToday
+        let weekEndExclusive = mondayCal.date(byAdding: .day, value: 7, to: weekStart) ?? startOfToday
+        let weekEndInclusive = mondayCal.date(byAdding: .day, value: 6, to: weekStart) ?? startOfToday
+        return (
+            weekStart,
+            weekEndExclusive,
+            CalendarDayKey.key(for: weekStart, calendar: mondayCal),
+            CalendarDayKey.key(for: weekEndInclusive, calendar: mondayCal)
+        )
     }
 
     private var thisWeekSessions: [MultiSportSession] {
-        allSessions.filter { $0.startDate >= startOfCurrentWeek }
+        let interval = currentWeekInterval
+        return allSessions.filter { $0.startDate >= interval.start && $0.startDate < interval.endExclusive }
+    }
+
+    private var thisWeekScheduledWorkouts: [ScheduledWorkout] {
+        let interval = currentWeekInterval
+        return store.scheduledWorkouts.filter { $0.dayKey >= interval.startKey && $0.dayKey <= interval.endKeyInclusive }
     }
 
     private var totalWeeklyMinutes: Int {
@@ -85,7 +102,18 @@ public struct TriathlonDashboardView: View {
     }
 
     private func countThisWeek(for discipline: TrainingDiscipline) -> Int {
-        thisWeekSessions.filter { $0.discipline == discipline }.count
+        let logged = thisWeekSessions.filter { $0.discipline == discipline }.count
+        let checkedOff = thisWeekScheduledWorkouts.filter { $0.discipline == discipline && $0.isCompleted }.count
+        return max(logged, checkedOff)
+    }
+
+    private func scheduledCountThisWeek(for discipline: TrainingDiscipline) -> Int {
+        thisWeekScheduledWorkouts.filter { $0.discipline == discipline }.count
+    }
+
+    private var thisWeekTotalCompleted: Int {
+        let disciplines = Set(thisWeekSessions.map(\.discipline)).union(thisWeekScheduledWorkouts.map(\.discipline))
+        return disciplines.reduce(0) { $0 + countThisWeek(for: $1) }
     }
 
     private func minutesThisWeek(for discipline: TrainingDiscipline) -> Int {
@@ -444,7 +472,7 @@ public struct TriathlonDashboardView: View {
                                 .font(.caption2.bold())
                                 .tracking(1.1)
                                 .foregroundStyle(.secondary)
-                            Text("\(thisWeekSessions.count) session\(thisWeekSessions.count == 1 ? "" : "s") • \(timeLabel) logged")
+                            Text("\(thisWeekTotalCompleted)/\(thisWeekScheduledWorkouts.count) scheduled • \(timeLabel) logged")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.white)
                         }
@@ -544,7 +572,7 @@ public struct TriathlonDashboardView: View {
 
     private func supportDisciplineCard(_ discipline: TrainingDiscipline) -> some View {
         let done = countThisWeek(for: discipline)
-        let goal = store.settings.weeklyTargets.target(for: discipline)
+        let scheduled = scheduledCountThisWeek(for: discipline)
         let mins = minutesThisWeek(for: discipline)
         let color = TriTheme.color(for: discipline)
         let isSelected = selectedDisciplineFilter == discipline
@@ -558,13 +586,13 @@ public struct TriathlonDashboardView: View {
                         .frame(width: 30, height: 30)
                         .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     Spacer(minLength: 4)
-                    if goal > 0 {
-                        Text("\(done)/\(goal)")
+                    if scheduled > 0 {
+                        Text("\(done)/\(scheduled)")
                             .font(.system(size: 16, weight: .heavy, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(done >= goal ? TriTheme.runEmerald : .white)
+                            .foregroundStyle(done >= scheduled ? TriTheme.runEmerald : .white)
                     } else {
-                        Text("\(done)×")
+                        Text("\(done)/0")
                             .font(.system(size: 16, weight: .heavy, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(done > 0 ? color : .secondary)
@@ -596,7 +624,8 @@ public struct TriathlonDashboardView: View {
 
     private func disciplineCard(_ discipline: TrainingDiscipline) -> some View {
         let done = countThisWeek(for: discipline)
-        let goal = max(1, discipline.weeklyTarget(from: store.settings.weeklyTargets))
+        let scheduled = scheduledCountThisWeek(for: discipline)
+        let progress: Double = scheduled > 0 ? min(1.0, Double(done) / Double(scheduled)) : (done > 0 ? 1.0 : 0.0)
         let mins = minutesThisWeek(for: discipline)
         let color = TriTheme.color(for: discipline)
         let isSelected = selectedDisciplineFilter == discipline
@@ -610,10 +639,10 @@ public struct TriathlonDashboardView: View {
                         .frame(width: 36, height: 36)
                         .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     Spacer()
-                    Text("\(done)/\(goal)")
+                    Text("\(done)/\(scheduled)")
                         .font(.system(size: 19, weight: .heavy, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(done >= goal ? TriTheme.runEmerald : .white)
+                        .foregroundStyle(scheduled > 0 && done >= scheduled ? TriTheme.runEmerald : .white)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -626,7 +655,7 @@ public struct TriathlonDashboardView: View {
                             Capsule().fill(Color.white.opacity(0.10))
                             Capsule()
                                 .fill(color)
-                                .frame(width: geo.size.width * min(1.0, Double(done) / Double(goal)))
+                                .frame(width: geo.size.width * progress)
                         }
                     }
                     .frame(height: 6)

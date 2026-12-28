@@ -134,19 +134,48 @@ public struct WidgetWeekDayDot: Codable, Equatable, Identifiable, Sendable {
         case open
     }
 
+    /// Individual workout slice within a day's dot (used to render halves, thirds, quarters, etc.).
+    public struct Slice: Codable, Equatable, Sendable {
+        public var accentHex: String
+        public var isCompleted: Bool
+
+        public init(accentHex: String, isCompleted: Bool) {
+            self.accentHex = accentHex
+            self.isCompleted = isCompleted
+        }
+    }
+
     public var dayKey: String
     public var weekdayInitial: String
     public var status: Status
     /// Discipline or off-day accent color hex so each Mon–Sun dot reflects the actual sport scheduled/completed.
     public var accentHex: String?
+    /// Per-workout slices for the day (when 2+ workouts exist, renders as colored halves/thirds/quarters where only completed slices are shaded).
+    public var slices: [Slice]
 
     public var id: String { dayKey }
 
-    public init(dayKey: String, weekdayInitial: String, status: Status, accentHex: String? = nil) {
+    public init(
+        dayKey: String,
+        weekdayInitial: String,
+        status: Status,
+        accentHex: String? = nil,
+        slices: [Slice] = []
+    ) {
         self.dayKey = dayKey
         self.weekdayInitial = weekdayInitial
         self.status = status
         self.accentHex = accentHex
+        self.slices = slices
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.dayKey = try c.decode(String.self, forKey: .dayKey)
+        self.weekdayInitial = try c.decode(String.self, forKey: .weekdayInitial)
+        self.status = try c.decode(Status.self, forKey: .status)
+        self.accentHex = try c.decodeIfPresent(String.self, forKey: .accentHex)
+        self.slices = try c.decodeIfPresent([Slice].self, forKey: .slices) ?? []
     }
 }
 
@@ -177,7 +206,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         coreDisciplines: [WidgetDisciplineProgress] = [],
         supportSessionsCompleted: Int = 0,
         weeklyTotalCompleted: Int = 0,
-        weeklyTotalGoal: Int = 12,
+        weeklyTotalGoal: Int = 0,
         weekDays: [WidgetWeekDayDot] = []
     ) {
         self.generatedAt = generatedAt
@@ -189,8 +218,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.dayStatuses = dayStatuses
         self.coreDisciplines = coreDisciplines
         self.supportSessionsCompleted = supportSessionsCompleted
-        self.weeklyTotalCompleted = weeklyTotalCompleted
-        self.weeklyTotalGoal = max(1, weeklyTotalGoal)
+        self.weeklyTotalCompleted = max(0, weeklyTotalCompleted)
+        self.weeklyTotalGoal = max(0, weeklyTotalGoal)
         self.weekDays = weekDays
     }
 
@@ -205,13 +234,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.dayStatuses = try c.decodeIfPresent([CalendarDayStatus].self, forKey: .dayStatuses) ?? []
         self.coreDisciplines = try c.decodeIfPresent([WidgetDisciplineProgress].self, forKey: .coreDisciplines) ?? []
         self.supportSessionsCompleted = try c.decodeIfPresent(Int.self, forKey: .supportSessionsCompleted) ?? 0
-        self.weeklyTotalCompleted = try c.decodeIfPresent(Int.self, forKey: .weeklyTotalCompleted) ?? 0
-        self.weeklyTotalGoal = max(1, try c.decodeIfPresent(Int.self, forKey: .weeklyTotalGoal) ?? 12)
+        self.weeklyTotalCompleted = max(0, try c.decodeIfPresent(Int.self, forKey: .weeklyTotalCompleted) ?? 0)
+        self.weeklyTotalGoal = max(0, try c.decodeIfPresent(Int.self, forKey: .weeklyTotalGoal) ?? 0)
         self.weekDays = try c.decodeIfPresent([WidgetWeekDayDot].self, forKey: .weekDays) ?? []
     }
 
     public var weeklyCompletionFraction: Double {
-        min(1.0, Double(weeklyTotalCompleted) / Double(max(1, weeklyTotalGoal)))
+        guard weeklyTotalGoal > 0 else { return weeklyTotalCompleted > 0 ? 1.0 : 0.0 }
+        return min(1.0, Double(weeklyTotalCompleted) / Double(weeklyTotalGoal))
     }
 
     public func workouts(on referenceDate: Date, calendar: Calendar = .current) -> [WidgetPlannedSession] {
@@ -263,61 +293,125 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         let daysFromMonday = (weekday + 5) % 7 // Mon=0 ... Sun=6
         let weekStart = mondayCal.date(byAdding: .day, value: -daysFromMonday, to: startOfToday) ?? startOfToday
         let weekEndExclusive = mondayCal.date(byAdding: .day, value: 7, to: weekStart) ?? startOfToday
+        let weekEndInclusive = mondayCal.date(byAdding: .day, value: 6, to: weekStart) ?? startOfToday
+        let weekStartKey = CalendarDayKey.key(for: weekStart, calendar: mondayCal)
+        let weekEndKey = CalendarDayKey.key(for: weekEndInclusive, calendar: mondayCal)
 
-        // Deduplicated completed sessions in current Mon–Sun week
+        // Deduplicated completed sessions and scheduled workouts in current Mon–Sun week
         let thisWeekCompleted = completedSessions.filter { session in
             session.startDate >= weekStart && session.startDate < weekEndExclusive
         }
+        let thisWeekScheduled = scheduledWorkouts.filter { workout in
+            workout.dayKey >= weekStartKey && workout.dayKey <= weekEndKey
+        }
 
-        // Core 4 progress (Bike, Run, Swim, Strength)
+        // Core 4 progress (Bike, Run, Swim, Strength): completed / scheduled this week
         let canonicalCoreOrder: [TrainingDiscipline] = [.cycling, .running, .swimming, .lifting]
         let coreProgress: [WidgetDisciplineProgress] = canonicalCoreOrder.map { disc in
-            let done = thisWeekCompleted.filter { $0.discipline == disc }.count
-            let target = settings.weeklyTargets.target(for: disc)
-            return WidgetDisciplineProgress(discipline: disc, completed: done, target: target)
+            let logged = thisWeekCompleted.filter { $0.discipline == disc }.count
+            let checkedOff = thisWeekScheduled.filter { $0.discipline == disc && $0.isCompleted }.count
+            let done = max(logged, checkedOff)
+            let scheduledCount = thisWeekScheduled.filter { $0.discipline == disc }.count
+            return WidgetDisciplineProgress(discipline: disc, completed: done, target: scheduledCount)
         }
 
         let enabledSupport = Set(settings.weeklyTargets.enabledSupportDisciplines)
-        let supportDone = thisWeekCompleted.filter { !$0.discipline.isCoreTriathlon && enabledSupport.contains($0.discipline) }.count
+        let supportDisciplinesThisWeek = Set(
+            thisWeekCompleted.filter { !$0.discipline.isCoreTriathlon }.map(\.discipline)
+        ).union(
+            thisWeekScheduled.filter { !$0.discipline.isCoreTriathlon }.map(\.discipline)
+        )
+        let supportDone = supportDisciplinesThisWeek
+            .filter { enabledSupport.contains($0) || thisWeekScheduled.contains(where: { w in w.discipline == $0 }) }
+            .reduce(0) { acc, disc in
+                let logged = thisWeekCompleted.filter { $0.discipline == disc }.count
+                let checkedOff = thisWeekScheduled.filter { $0.discipline == disc && $0.isCompleted }.count
+                return acc + max(logged, checkedOff)
+            }
 
-        let coreDone = coreProgress.reduce(0) { $0 + $1.completed }
-        let totalCompleted = coreDone + supportDone
-        let totalGoal = settings.weeklyTargets.totalActiveWeeklyGoal
+        let allDisciplinesThisWeek = Set(thisWeekCompleted.map(\.discipline)).union(thisWeekScheduled.map(\.discipline))
+        let totalCompleted = allDisciplinesThisWeek.reduce(0) { acc, disc in
+            let logged = thisWeekCompleted.filter { $0.discipline == disc }.count
+            let checkedOff = thisWeekScheduled.filter { $0.discipline == disc && $0.isCompleted }.count
+            return acc + max(logged, checkedOff)
+        }
+        let totalScheduled = thisWeekScheduled.count
 
-        // 7-day Mon–Sun dot strip colored by each day's actual discipline (or off-day reason)
-        var completedByDay: [String: TrainingDiscipline] = [:]
-        for session in thisWeekCompleted {
+        // 7-day Mon–Sun dot strip with per-workout slices colored by each discipline (or off-day reason)
+        var completedByDay: [String: [MultiSportSession]] = [:]
+        for session in thisWeekCompleted.sorted(by: { $0.startDate < $1.startDate }) {
             let key = CalendarDayKey.key(for: session.startDate, calendar: mondayCal)
-            if completedByDay[key] == nil {
-                completedByDay[key] = session.discipline
+            completedByDay[key, default: []].append(session)
+        }
+        var scheduledByDay: [String: [ScheduledWorkout]] = [:]
+        for workout in thisWeekScheduled {
+            scheduledByDay[workout.dayKey, default: []].append(workout)
+        }
+        for key in scheduledByDay.keys {
+            scheduledByDay[key]?.sort { a, b in
+                if a.discipline.rawValue != b.discipline.rawValue {
+                    return a.discipline.rawValue < b.discipline.rawValue
+                }
+                return a.title < b.title
             }
         }
-        var plannedByDay: [String: TrainingDiscipline] = [:]
-        for workout in scheduledWorkouts where !workout.isCompleted {
-            if plannedByDay[workout.dayKey] == nil {
-                plannedByDay[workout.dayKey] = workout.discipline
-            }
-        }
+
         let initials = ["M", "T", "W", "T", "F", "S", "S"]
         let weekDots: [WidgetWeekDayDot] = (0..<7).map { offset in
             let d = mondayCal.date(byAdding: .day, value: offset, to: weekStart) ?? weekStart
             let key = CalendarDayKey.key(for: d, calendar: mondayCal)
+
+            var remainingCompleted = completedByDay[key] ?? []
+            let dayScheduled = scheduledByDay[key] ?? []
+            var slices: [WidgetWeekDayDot.Slice] = []
+
+            for workout in dayScheduled {
+                if workout.isCompleted {
+                    if let matchIdx = remainingCompleted.firstIndex(where: { $0.discipline == workout.discipline }) {
+                        remainingCompleted.remove(at: matchIdx)
+                    }
+                    slices.append(WidgetWeekDayDot.Slice(accentHex: workout.discipline.accentHex, isCompleted: true))
+                } else if let matchIdx = remainingCompleted.firstIndex(where: { $0.discipline == workout.discipline }) {
+                    remainingCompleted.remove(at: matchIdx)
+                    slices.append(WidgetWeekDayDot.Slice(accentHex: workout.discipline.accentHex, isCompleted: true))
+                } else {
+                    slices.append(WidgetWeekDayDot.Slice(accentHex: workout.discipline.accentHex, isCompleted: false))
+                }
+            }
+            for extraSession in remainingCompleted {
+                slices.append(WidgetWeekDayDot.Slice(accentHex: extraSession.discipline.accentHex, isCompleted: true))
+            }
+
+            let offDayStatus = dayStatuses[key].flatMap { st -> CalendarDayStatus? in
+                (!st.reasons.isEmpty || !st.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ? st : nil
+            }
+            let hasAnyCompleted = slices.contains(where: \.isCompleted)
+
             let status: WidgetWeekDayDot.Status
             let accentHex: String?
-            if let doneDisc = completedByDay[key] {
-                status = .completed
-                accentHex = doneDisc.accentHex
-            } else if let st = dayStatuses[key], (!st.reasons.isEmpty || !st.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            let finalSlices: [WidgetWeekDayDot.Slice]
+
+            if !hasAnyCompleted, let st = offDayStatus {
                 status = .offDay
                 accentHex = st.reasons.first?.badgeHexColor ?? "#F97316"
-            } else if let planDisc = plannedByDay[key] {
-                status = .planned
-                accentHex = planDisc.accentHex
+                finalSlices = []
+            } else if !slices.isEmpty {
+                status = hasAnyCompleted ? .completed : .planned
+                accentHex = slices.first(where: \.isCompleted)?.accentHex ?? slices.first?.accentHex
+                finalSlices = slices
             } else {
                 status = .open
                 accentHex = nil
+                finalSlices = []
             }
-            return WidgetWeekDayDot(dayKey: key, weekdayInitial: initials[offset], status: status, accentHex: accentHex)
+
+            return WidgetWeekDayDot(
+                dayKey: key,
+                weekdayInitial: initials[offset],
+                status: status,
+                accentHex: accentHex,
+                slices: finalSlices
+            )
         }
 
         // Next upcoming race (including race day)
@@ -379,7 +473,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             coreDisciplines: coreProgress,
             supportSessionsCompleted: supportDone,
             weeklyTotalCompleted: totalCompleted,
-            weeklyTotalGoal: totalGoal,
+            weeklyTotalGoal: totalScheduled,
             weekDays: weekDots
         )
     }
@@ -395,22 +489,34 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
         let initials = ["M", "T", "W", "T", "F", "S", "S"]
         let statuses: [WidgetWeekDayDot.Status] = [.completed, .completed, .completed, .planned, .planned, .open, .open]
-        let accentHexes: [String?] = [
-            TrainingDiscipline.cycling.accentHex,
-            TrainingDiscipline.running.accentHex,
-            TrainingDiscipline.swimming.accentHex,
-            TrainingDiscipline.lifting.accentHex,
-            TrainingDiscipline.cycling.accentHex,
-            nil,
-            nil
+        let sampleSlices: [[WidgetWeekDayDot.Slice]] = [
+            [WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.cycling.accentHex, isCompleted: true)],
+            [
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.running.accentHex, isCompleted: true),
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.lifting.accentHex, isCompleted: true)
+            ],
+            [
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.swimming.accentHex, isCompleted: true),
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.cycling.accentHex, isCompleted: false),
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.running.accentHex, isCompleted: false)
+            ],
+            [
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.lifting.accentHex, isCompleted: false),
+                WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.running.accentHex, isCompleted: false)
+            ],
+            [WidgetWeekDayDot.Slice(accentHex: TrainingDiscipline.cycling.accentHex, isCompleted: false)],
+            [],
+            []
         ]
         let dots = (0..<7).map { idx -> WidgetWeekDayDot in
             let d = cal.date(byAdding: .day, value: idx - 2, to: referenceDate) ?? referenceDate
+            let slices = sampleSlices[idx]
             return WidgetWeekDayDot(
                 dayKey: CalendarDayKey.key(for: d, calendar: cal),
                 weekdayInitial: initials[idx],
                 status: statuses[idx],
-                accentHex: accentHexes[idx]
+                accentHex: slices.first?.accentHex,
+                slices: slices
             )
         }
 

@@ -403,6 +403,7 @@ public struct CalendarDayDetailSheet: View {
     @State private var showAddRaceSheet = false
     @State private var selectedRaceForPlanner: ScheduledRace? = nil
     @State private var dayWeather: WorkoutWeatherInfo? = nil
+    @State private var dayHourlyWeather: [HourlyWeatherPoint] = []
     #if os(iOS)
     @State private var previewWorkoutPlan: WorkoutPlan? = nil
     @State private var showWorkoutPreview: Bool = false
@@ -477,44 +478,119 @@ public struct CalendarDayDetailSheet: View {
                         }
                     }
 
-                    // Outdoor Weather Card (Forecast for future dates within 15 days, historical weather for past dates)
+                    // Outdoor Weather Card (Daily summary + Hour-by-Hour scrollable strip)
                     if let weather = dayWeather {
                         let units = store.settings.unitSystem
-                        TriGlassCard(accent: TriTheme.electricCyan) {
-                            HStack(spacing: 12) {
-                                Image(systemName: weather.conditionSymbol)
-                                    .font(.title2)
-                                    .symbolRenderingMode(.multicolor)
-                                    .frame(width: 40, height: 40)
-                                    .background(TriTheme.electricCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        let currentHour = Calendar.current.component(.hour, from: Date())
+                        let isTodayDay = (dayKey == todayKey)
 
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(weather.sourceLabel.uppercased())
-                                        .font(.system(size: 9, weight: .bold))
-                                        .tracking(0.8)
-                                        .foregroundStyle(TriTheme.electricCyan)
-                                    HStack(spacing: 6) {
-                                        Text(weather.conditionText)
-                                            .font(.subheadline.bold())
-                                            .foregroundStyle(.white)
-                                        if let range = weather.formattedHighLow(unitSystem: units) {
-                                            Text("• \(range)")
-                                                .font(.caption.bold().monospacedDigit())
-                                                .foregroundStyle(.white.opacity(0.9))
+                        TriGlassCard(accent: TriTheme.electricCyan) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: weather.conditionSymbol)
+                                        .font(.title2)
+                                        .symbolRenderingMode(.multicolor)
+                                        .frame(width: 40, height: 40)
+                                        .background(TriTheme.electricCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(weather.sourceLabel.uppercased())
+                                            .font(.system(size: 9, weight: .bold))
+                                            .tracking(0.8)
+                                            .foregroundStyle(TriTheme.electricCyan)
+                                        HStack(spacing: 6) {
+                                            Text(weather.conditionText)
+                                                .font(.subheadline.bold())
+                                                .foregroundStyle(.white)
+                                            if let range = weather.formattedHighLow(unitSystem: units) {
+                                                Text("• \(range)")
+                                                    .font(.caption.bold().monospacedDigit())
+                                                    .foregroundStyle(.white.opacity(0.9))
+                                            }
                                         }
+                                        HStack(spacing: 10) {
+                                            if let rain = weather.precipitationChancePercent {
+                                                Label("\(rain)% rain", systemImage: "drop.fill")
+                                            }
+                                            if let wind = weather.formattedWind(unitSystem: units) {
+                                                Label(wind, systemImage: "wind")
+                                            }
+                                        }
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                     }
-                                    HStack(spacing: 10) {
-                                        if let rain = weather.precipitationChancePercent {
-                                            Label("\(rain)% rain", systemImage: "drop.fill")
-                                        }
-                                        if let wind = weather.formattedWind(unitSystem: units) {
-                                            Label(wind, systemImage: "wind")
-                                        }
-                                    }
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer(minLength: 0)
+
+                                if !dayHourlyWeather.isEmpty {
+                                    Divider().overlay(Color.white.opacity(0.10))
+
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("HOUR-BY-HOUR")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .tracking(0.9)
+                                            .foregroundStyle(.secondary)
+
+                                        ScrollViewReader { proxy in
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 8) {
+                                                    ForEach(dayHourlyWeather) { point in
+                                                        let isNow = isTodayDay && point.hour == currentHour
+                                                        VStack(spacing: 5) {
+                                                            Text(isNow ? "Now" : point.shortHourLabel)
+                                                                .font(.system(size: 10, weight: isNow ? .black : .semibold, design: .rounded))
+                                                                .foregroundStyle(isNow ? TriTheme.electricCyan : .secondary)
+
+                                                            Image(systemName: point.conditionSymbol)
+                                                                .symbolRenderingMode(.multicolor)
+                                                                .font(.system(size: 15))
+                                                                .frame(height: 18)
+
+                                                            Text(point.formattedCompactTemperature(unitSystem: units))
+                                                                .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                                                                .foregroundStyle(.white)
+
+                                                            if let rain = point.precipitationChancePercent, rain >= 10 {
+                                                                Text("\(rain)%")
+                                                                    .font(.system(size: 9, weight: .bold, design: .rounded).monospacedDigit())
+                                                                    .foregroundStyle(TriTheme.electricCyan)
+                                                            } else {
+                                                                Text(" ")
+                                                                    .font(.system(size: 9))
+                                                            }
+
+                                                            if let wind = point.formattedCompactWind(unitSystem: units) {
+                                                                Text(wind)
+                                                                    .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                                                                    .foregroundStyle(.secondary)
+                                                                    .lineLimit(1)
+                                                            }
+                                                        }
+                                                        .frame(width: 50)
+                                                        .padding(.vertical, 8)
+                                                        .padding(.horizontal, 4)
+                                                        .background(
+                                                            isNow ? TriTheme.electricCyan.opacity(0.16) : Color.white.opacity(0.05),
+                                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        )
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                                .stroke(
+                                                                    isNow ? TriTheme.electricCyan.opacity(0.65) : Color.white.opacity(0.08),
+                                                                    lineWidth: isNow ? 1.2 : 0.6
+                                                                )
+                                                        )
+                                                        .id(point.hour)
+                                                    }
+                                                }
+                                            }
+                                            .onAppear {
+                                                let anchorHour = isTodayDay ? max(0, currentHour - 1) : 7
+                                                proxy.scrollTo(anchorHour, anchor: .leading)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -779,7 +855,10 @@ public struct CalendarDayDetailSheet: View {
                 }
             }
             .task(id: dayKey) {
-                dayWeather = await WorkoutWeatherService.shared.weatherForDayKey(dayKey)
+                async let daily = WorkoutWeatherService.shared.weatherForDayKey(dayKey)
+                async let hourly = WorkoutWeatherService.shared.hourlyWeatherForDayKey(dayKey)
+                dayWeather = await daily
+                dayHourlyWeather = await hourly
             }
             .sheet(isPresented: $showAddWorkoutSheet) {
                 ScheduleWorkoutSheet(initialDate: date)

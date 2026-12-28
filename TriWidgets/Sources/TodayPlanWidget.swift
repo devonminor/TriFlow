@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import WidgetKit
 import TriCore
@@ -40,10 +41,7 @@ private struct TodayPlanWidgetView: View {
     }
 
     private var tapURL: URL {
-        if let workout = primaryTodayWorkout, workout.discipline == .cycling, !workout.isCompleted {
-            return TriFlowWidgetConstants.deepLinkRideURL
-        }
-        return TriFlowWidgetConstants.deepLinkTodayURL
+        TriFlowWidgetConstants.deepLinkTodayURL
     }
 
     var body: some View {
@@ -110,22 +108,13 @@ private struct TodayPlanWidgetView: View {
                 )
             }
 
-            // Row 4: Discipline-colored Mon–Sun week strip + compact weekly count
+            // Row 4: Pie-slice discipline-colored Mon–Sun week strip + compact completed/scheduled count
             HStack(alignment: .center, spacing: 4) {
                 HStack(spacing: 0) {
                     ForEach(snapshot.weekDays) { day in
                         let isToday = (day.dayKey == todayKey)
                         VStack(spacing: 2) {
-                            Circle()
-                                .fill(dotFill(for: day))
-                                .overlay(
-                                    Circle()
-                                        .stroke(
-                                            isToday ? Color.white : dotStroke(for: day),
-                                            lineWidth: isToday ? 1.5 : 1.0
-                                        )
-                                )
-                                .frame(width: 7.5, height: 7.5)
+                            WidgetDayDotView(day: day, isToday: isToday)
                             Text(day.weekdayInitial)
                                 .font(.system(size: 7, weight: isToday ? .black : .semibold))
                                 .foregroundStyle(isToday ? .white : .white.opacity(0.48))
@@ -273,8 +262,79 @@ private struct TodayPlanWidgetView: View {
             }
         }
     }
+}
 
-    private func dotAccent(for day: WidgetWeekDayDot) -> Color {
+// MARK: - Pie-Slice Mon–Sun Day Dot
+
+private struct WidgetDayDotView: View {
+    let day: WidgetWeekDayDot
+    let isToday: Bool
+
+    private let dotSize: CGFloat = 11
+
+    var body: some View {
+        ZStack {
+            if day.slices.count >= 2 {
+                multiSliceDot(slices: day.slices)
+            } else if let single = day.slices.first {
+                let color = WidgetPalette.color(hex: single.accentHex)
+                Circle()
+                    .fill(single.isCompleted ? color : Color.white.opacity(0.06))
+                    .overlay(
+                        Circle()
+                            .stroke(color, lineWidth: single.isCompleted ? 0.5 : 1.5)
+                    )
+            } else {
+                Circle()
+                    .fill(fallbackFill)
+                    .overlay(
+                        Circle()
+                            .stroke(fallbackStroke, lineWidth: 1.0)
+                    )
+            }
+        }
+        .frame(width: dotSize, height: dotSize)
+        .overlay {
+            if isToday {
+                Circle()
+                    .stroke(Color.white, lineWidth: 1.3)
+                    .frame(width: dotSize + 3, height: dotSize + 3)
+            }
+        }
+        .frame(width: dotSize + 3, height: dotSize + 3)
+    }
+
+    @ViewBuilder
+    private func multiSliceDot(slices: [WidgetWeekDayDot.Slice]) -> some View {
+        let count = slices.count
+        let step = 360.0 / Double(count)
+
+        ZStack {
+            ForEach(0..<count, id: \.self) { idx in
+                let slice = slices[idx]
+                let start = Angle.degrees(-90.0 + Double(idx) * step)
+                let end = Angle.degrees(-90.0 + Double(idx + 1) * step)
+                let color = WidgetPalette.color(hex: slice.accentHex)
+
+                if slice.isCompleted {
+                    PieSliceShape(startAngle: start, endAngle: end)
+                        .fill(color)
+                } else {
+                    PieSliceShape(startAngle: start, endAngle: end)
+                        .fill(Color.white.opacity(0.05))
+                    ArcSegmentShape(startAngle: start, endAngle: end)
+                        .stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .butt))
+                }
+            }
+
+            // Crisp radial dividers separating halves / thirds / quarters
+            SliceDividersShape(sliceCount: count)
+                .stroke(WidgetPalette.bgBottom, lineWidth: 0.9)
+        }
+        .clipShape(Circle())
+    }
+
+    private var fallbackAccent: Color {
         if let hex = day.accentHex, !hex.isEmpty {
             return WidgetPalette.color(hex: hex)
         }
@@ -286,23 +346,67 @@ private struct TodayPlanWidgetView: View {
         }
     }
 
-    private func dotFill(for day: WidgetWeekDayDot) -> Color {
-        let accent = dotAccent(for: day)
+    private var fallbackFill: Color {
         switch day.status {
-        case .completed: return accent
-        case .offDay: return accent.opacity(0.85)
-        case .planned: return accent.opacity(0.28)
-        case .open: return Color.white.opacity(0.10)
+        case .completed: return fallbackAccent
+        case .offDay: return fallbackAccent.opacity(0.85)
+        case .planned: return Color.white.opacity(0.06)
+        case .open: return Color.white.opacity(0.09)
         }
     }
 
-    private func dotStroke(for day: WidgetWeekDayDot) -> Color {
-        let accent = dotAccent(for: day)
+    private var fallbackStroke: Color {
         switch day.status {
-        case .completed: return accent
-        case .offDay: return accent
-        case .planned: return accent.opacity(0.95)
-        case .open: return Color.white.opacity(0.20)
+        case .completed: return fallbackAccent
+        case .offDay: return fallbackAccent
+        case .planned: return fallbackAccent
+        case .open: return Color.white.opacity(0.22)
         }
+    }
+}
+
+private struct PieSliceShape: Shape {
+    let startAngle: Angle
+    let endAngle: Angle
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2.0
+        path.move(to: center)
+        path.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ArcSegmentShape: Shape {
+    let startAngle: Angle
+    let endAngle: Angle
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = max(0.5, min(rect.width, rect.height) / 2.0 - 0.8)
+        path.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
+        return path
+    }
+}
+
+private struct SliceDividersShape: Shape {
+    let sliceCount: Int
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard sliceCount >= 2 else { return path }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2.0
+        let step = 360.0 / Double(sliceCount)
+        for idx in 0..<sliceCount {
+            let rad = (-90.0 + Double(idx) * step) * .pi / 180.0
+            path.move(to: center)
+            path.addLine(to: CGPoint(x: center.x + cos(rad) * radius, y: center.y + sin(rad) * radius))
+        }
+        return path
     }
 }
