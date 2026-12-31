@@ -243,11 +243,13 @@ public final class StravaSyncService: NSObject, ObservableObject {
             guard let startDate = parsedDate else { return nil }
 
             let sportRaw = (item.sport_type ?? item.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let (discipline, inferredIndoor) = mapSportType(
+            guard let (discipline, inferredIndoor) = mapSportType(
                 sportRaw,
                 trainerFlag: item.trainer ?? false,
                 hasGPSStart: (item.start_latlng?.count ?? 0) >= 2
-            )
+            ) else {
+                return nil
+            }
 
             let duration = TimeInterval(max(item.moving_time ?? 0, item.elapsed_time ?? 0))
             let effectiveDuration = item.moving_time.map { $0 > 0 ? TimeInterval($0) : duration } ?? duration
@@ -357,7 +359,7 @@ public final class StravaSyncService: NSObject, ObservableObject {
         _ raw: String,
         trainerFlag: Bool,
         hasGPSStart: Bool
-    ) -> (TrainingDiscipline, Bool) {
+    ) -> (TrainingDiscipline, Bool)? {
         let key = raw.lowercased()
         switch key {
         case "virtualride":
@@ -370,14 +372,14 @@ public final class StravaSyncService: NSObject, ObservableObject {
             return (.running, trainerFlag)
         case "swim":
             return (.swimming, trainerFlag || !hasGPSStart)
-        case "weighttraining", "crossfit", "workout":
+        case "weighttraining", "crossfit", "workout", "highintensityintervaltraining":
             return (.lifting, true)
         case "walk":
             return (.walking, trainerFlag)
         case "hike":
             return (.hiking, false)
         case "yoga":
-            return (.mobility, true)
+            return (.yoga, true)
         case "pilates":
             return (.pilates, true)
         default:
@@ -396,7 +398,19 @@ public final class StravaSyncService: NSObject, ObservableObject {
             if key.contains("hike") {
                 return (.hiking, false)
             }
-            return (.other, trainerFlag || !hasGPSStart)
+            if key.contains("yoga") {
+                return (.yoga, true)
+            }
+            if key.contains("pilates") {
+                return (.pilates, true)
+            }
+            if key.contains("stretch") || key.contains("mobility") {
+                return (.mobility, true)
+            }
+            if key.contains("core") {
+                return (.coreStability, true)
+            }
+            return nil
         }
     }
 

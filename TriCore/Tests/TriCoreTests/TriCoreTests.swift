@@ -968,7 +968,7 @@ final class TriCoreTests: XCTestCase {
         XCTAssertEqual(swim.isIndoor, true) // No GPS start -> pool swim
 
         let yoga = sessions[3]
-        XCTAssertEqual(yoga.discipline, .mobility)
+        XCTAssertEqual(yoga.discipline, .yoga)
         XCTAssertEqual(yoga.isIndoor, true)
 
         // Verify deduplication with overlapping Apple Health run preserves stravaActivityID & merges metrics
