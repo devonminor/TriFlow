@@ -8,15 +8,16 @@ import AppKit
 #endif
 #endif
 
-/// Direct Strava API v3 OAuth2 & FIT Activity Uploader (iOS + macOS).
+/// Direct Strava API v3 OAuth2, FIT Activity Uploader, and Multi-Sport Workout Importer (iOS + macOS).
 /// Uses your personal Strava API app (Client ID & Secret from strava.com/settings/api),
 /// stores tokens securely in Keychain, auto-refreshes expired access tokens,
-/// and uploads full binary `.fit` rides (with power, cadence, HR, elevation & GPS track) as VirtualRide.
+/// uploads full binary `.fit` rides, and imports Strava activities + HR/Power/Pace/GPS streams.
 @MainActor
 public final class StravaSyncService: NSObject, ObservableObject {
     public enum StravaError: Error, LocalizedError {
         case missingCredentials
         case notConnected
+        case missingReadScope
         case authCancelled
         case apiError(String)
 
@@ -26,6 +27,8 @@ public final class StravaSyncService: NSObject, ObservableObject {
                 return "Enter your Strava API Client ID and Client Secret in Settings first (create a free personal API app at strava.com/settings/api)."
             case .notConnected:
                 return "Connect your Strava account in Settings first."
+            case .missingReadScope:
+                return "Tap Reconnect Strava in Settings to grant activity read permission so TriFlow can import your Strava workouts."
             case .authCancelled:
                 return "Strava sign-in was cancelled."
             case .apiError(let msg):
@@ -41,10 +44,12 @@ public final class StravaSyncService: NSObject, ObservableObject {
         static let refreshToken = "strava_refresh_token"
         static let expiresAt = "strava_expires_at"
         static let athleteName = "strava_athlete_name"
+        static let grantedScope = "strava_granted_scope"
     }
 
     public static let callbackScheme = "triflow"
     public static let redirectURI = "triflow://strava-callback"
+    public static let requestedScope = "activity:read_all,activity:write,read"
     #if canImport(AuthenticationServices) && !os(watchOS)
     public var presentationAnchorProvider: (() -> ASPresentationAnchor)?
     #endif
@@ -52,8 +57,10 @@ public final class StravaSyncService: NSObject, ObservableObject {
     @Published public var clientID: String = ""
     @Published public var clientSecret: String = ""
     @Published public var isConnected: Bool = false
+    @Published public var hasActivityReadScope: Bool = false
     @Published public var connectedAthleteName: String?
     @Published public var isUploading: Bool = false
+    @Published public var isImporting: Bool = false
     @Published public var lastStatusMessage: String?
 
     public override init() {
@@ -62,6 +69,8 @@ public final class StravaSyncService: NSObject, ObservableObject {
         self.clientSecret = KeychainStore.load(forKey: Keys.clientSecret) ?? ""
         self.connectedAthleteName = KeychainStore.load(forKey: Keys.athleteName)
         self.isConnected = KeychainStore.load(forKey: Keys.refreshToken) != nil
+        let savedScope = KeychainStore.load(forKey: Keys.grantedScope) ?? ""
+        self.hasActivityReadScope = savedScope.contains("activity:read")
     }
 
     public func saveCredentials(clientID: String, clientSecret: String) {
@@ -78,12 +87,14 @@ public final class StravaSyncService: NSObject, ObservableObject {
         KeychainStore.delete(forKey: Keys.refreshToken)
         KeychainStore.delete(forKey: Keys.expiresAt)
         KeychainStore.delete(forKey: Keys.athleteName)
+        KeychainStore.delete(forKey: Keys.grantedScope)
         isConnected = false
+        hasActivityReadScope = false
         connectedAthleteName = nil
         lastStatusMessage = "Disconnected from Strava."
     }
 
-    /// Launches native `ASWebAuthenticationSession` OAuth2 flow for Strava `activity:write,read`.
+    /// Launches native `ASWebAuthenticationSession` OAuth2 flow for Strava `activity:read_all,activity:write,read`.
     public func authorize() async throws {
         #if canImport(AuthenticationServices) && !os(watchOS)
         guard !clientID.isEmpty, !clientSecret.isEmpty else {
@@ -95,8 +106,8 @@ public final class StravaSyncService: NSObject, ObservableObject {
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "approval_prompt", value: "auto"),
-            URLQueryItem(name: "scope", value: "activity:write,read")
+            URLQueryItem(name: "approval_prompt", value: (isConnected || !hasActivityReadScope) ? "force" : "auto"),
+            URLQueryItem(name: "scope", value: Self.requestedScope)
         ]
 
         guard let authURL = components.url else {
@@ -126,10 +137,273 @@ public final class StravaSyncService: NSObject, ObservableObject {
             throw StravaError.authCancelled
         }
 
-        try await exchangeAuthorizationCode(code)
+        let returnedScope = comps.queryItems?.first(where: { $0.name == "scope" })?.value ?? Self.requestedScope
+        try await exchangeAuthorizationCode(code, grantedScope: returnedScope)
         #else
         throw StravaError.apiError("Strava authorization is available on iPhone and Mac.")
         #endif
+    }
+
+    // MARK: - Activity Import (Strava API v3)
+
+    /// Fetches recent multi-sport workouts from Strava (`GET /api/v3/athlete/activities`)
+    /// and converts them into TriFlow `MultiSportSession` records ready for automatic deduplication.
+    public func fetchRecentActivities(
+        days: Int = 60,
+        maxPages: Int = 3,
+        perPage: Int = 60
+    ) async throws -> [MultiSportSession] {
+        guard isConnected else { throw StravaError.notConnected }
+        isImporting = true
+        defer { isImporting = false }
+
+        let token = try await validAccessToken()
+        let clampedDays = max(1, min(365, days))
+        let afterEpoch = Int(Date().addingTimeInterval(-Double(clampedDays) * 86400).timeIntervalSince1970)
+        var imported: [MultiSportSession] = []
+
+        for page in 1...max(1, maxPages) {
+            var comps = URLComponents(string: "https://www.strava.com/api/v3/athlete/activities")!
+            comps.queryItems = [
+                URLQueryItem(name: "after", value: String(afterEpoch)),
+                URLQueryItem(name: "per_page", value: String(min(200, max(1, perPage)))),
+                URLQueryItem(name: "page", value: String(page))
+            ]
+            guard let url = comps.url else { break }
+
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.timeoutInterval = 15
+
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                throw StravaError.apiError("Invalid response from Strava.")
+            }
+            if http.statusCode == 401 || http.statusCode == 403 {
+                hasActivityReadScope = false
+                KeychainStore.delete(forKey: Keys.grantedScope)
+                throw StravaError.missingReadScope
+            }
+            guard (200...299).contains(http.statusCode) else {
+                let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+                throw StravaError.apiError(msg)
+            }
+
+            let pageSessions = try Self.decodeActivities(from: data)
+            imported.append(contentsOf: pageSessions)
+            if pageSessions.count < perPage {
+                break
+            }
+        }
+
+        hasActivityReadScope = true
+        lastStatusMessage = imported.isEmpty
+            ? "No Strava workouts found in the last \(clampedDays) days."
+            : "Imported \(imported.count) workout\(imported.count == 1 ? "" : "s") from Strava."
+        return imported.sorted { $0.startDate > $1.startDate }
+    }
+
+    /// Fetches per-second time-series streams (Heart Rate, Power, Speed/Pace, GPS Route)
+    /// for a Strava activity so tapping any Strava workout shows full charts, HR zones, and route maps.
+    public func fetchActivityTelemetryDetail(activityID: Int64) async -> WorkoutTelemetryDetail {
+        guard isConnected else { return WorkoutTelemetryDetail() }
+        guard let token = try? await validAccessToken() else { return WorkoutTelemetryDetail() }
+
+        var comps = URLComponents(string: "https://www.strava.com/api/v3/activities/\(activityID)/streams")!
+        comps.queryItems = [
+            URLQueryItem(name: "keys", value: "time,heartrate,watts,velocity_smooth,latlng,altitude"),
+            URLQueryItem(name: "key_by_type", value: "true")
+        ]
+        guard let url = comps.url else { return WorkoutTelemetryDetail() }
+
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 15
+
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else {
+            return WorkoutTelemetryDetail()
+        }
+
+        return Self.decodeTelemetryStreams(from: data)
+    }
+
+    /// Decodes a Strava `/athlete/activities` JSON array into TriFlow `MultiSportSession` items.
+    public nonisolated static func decodeActivities(from data: Data) throws -> [MultiSportSession] {
+        let rawList = try JSONDecoder().decode([StravaSummaryActivity].self, from: data)
+        let isoWithFraction = ISO8601DateFormatter()
+        isoWithFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoBasic = ISO8601DateFormatter()
+        isoBasic.formatOptions = [.withInternetDateTime]
+
+        return rawList.compactMap { item -> MultiSportSession? in
+            let parsedDate = isoWithFraction.date(from: item.start_date)
+                ?? isoBasic.date(from: item.start_date)
+            guard let startDate = parsedDate else { return nil }
+
+            let sportRaw = (item.sport_type ?? item.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let (discipline, inferredIndoor) = mapSportType(
+                sportRaw,
+                trainerFlag: item.trainer ?? false,
+                hasGPSStart: (item.start_latlng?.count ?? 0) >= 2
+            )
+
+            let duration = TimeInterval(max(item.moving_time ?? 0, item.elapsed_time ?? 0))
+            let effectiveDuration = item.moving_time.map { $0 > 0 ? TimeInterval($0) : duration } ?? duration
+            guard effectiveDuration > 0 else { return nil }
+
+            let distance: Double? = {
+                guard let d = item.distance, d > 1 else { return nil }
+                return d
+            }()
+
+            // Strava summary activities include `calories` on detailed fetches and `kilojoules` on rides
+            // (for cycling mechanical work, 1 kJ ≈ 1 active kcal at ~24% gross metabolic efficiency).
+            let activeCals: Double? = {
+                if let c = item.calories, c > 0 { return c }
+                if let kj = item.kilojoules, kj > 0 { return kj }
+                return nil
+            }()
+
+            let avgWatts: Int? = {
+                if let w = item.average_watts, w > 0 { return Int(w.rounded()) }
+                if let np = item.weighted_average_watts, np > 0 { return Int(np.rounded()) }
+                return nil
+            }()
+
+            let avgHR: Int? = {
+                guard let hr = item.average_heartrate, hr > 0 else { return nil }
+                return Int(hr.rounded())
+            }()
+
+            let effort: Int? = {
+                guard let rpe = item.perceived_exertion, rpe >= 1 else { return nil }
+                return max(1, min(10, Int(rpe.rounded())))
+            }()
+
+            let cleanTitle = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return MultiSportSession(
+                id: stableUUID(forActivityID: item.id),
+                discipline: discipline,
+                title: cleanTitle.isEmpty ? discipline.displayName : cleanTitle,
+                startDate: startDate,
+                durationSeconds: effectiveDuration,
+                distanceMeters: distance,
+                activeCalories: activeCals,
+                averagePowerWatts: avgWatts,
+                averageHeartRateBPM: avgHR,
+                effortScore: effort,
+                notes: "",
+                source: "Strava",
+                isIndoor: inferredIndoor,
+                weather: nil,
+                stravaActivityID: item.id
+            )
+        }
+    }
+
+    /// Decodes Strava `/activities/{id}/streams?key_by_type=true` JSON into a `WorkoutTelemetryDetail`.
+    public nonisolated static func decodeTelemetryStreams(from data: Data) -> WorkoutTelemetryDetail {
+        guard let streams = try? JSONDecoder().decode(StravaStreamSet.self, from: data) else {
+            return WorkoutTelemetryDetail()
+        }
+
+        let times = streams.time?.data ?? []
+
+        func buildSeries(_ values: [Double]?) -> [WorkoutSeriesPoint] {
+            guard let values, !values.isEmpty else { return [] }
+            let count = times.isEmpty ? values.count : min(times.count, values.count)
+            guard count > 0 else { return [] }
+            let step = max(1, count / 150)
+            var result: [WorkoutSeriesPoint] = []
+            result.reserveCapacity(min(count, 160))
+            var idx = 0
+            for i in stride(from: 0, to: count, by: step) {
+                let elapsedMins = times.isEmpty ? Double(i) / 60.0 : max(0, times[i] / 60.0)
+                result.append(WorkoutSeriesPoint(id: idx, elapsedMinutes: elapsedMins, value: values[i]))
+                idx += 1
+            }
+            return result
+        }
+
+        let hrPoints = buildSeries(streams.heartrate?.data)
+        let powerPoints = buildSeries(streams.watts?.data)
+        let speedPoints = buildSeries(streams.velocity_smooth?.data)
+
+        var routeCoords: [WorkoutRouteCoordinate] = []
+        if let latlngs = streams.latlng?.data, !latlngs.isEmpty {
+            let alts = streams.altitude?.data ?? []
+            let step = max(1, latlngs.count / 250)
+            routeCoords.reserveCapacity(min(latlngs.count, 260))
+            for i in stride(from: 0, to: latlngs.count, by: step) {
+                let pair = latlngs[i]
+                guard pair.count >= 2 else { continue }
+                let alt = i < alts.count ? alts[i] : 0
+                routeCoords.append(WorkoutRouteCoordinate(latitude: pair[0], longitude: pair[1], altitudeMeters: alt))
+            }
+        }
+
+        return WorkoutTelemetryDetail(
+            heartRatePoints: hrPoints,
+            powerPoints: powerPoints,
+            speedPoints: speedPoints,
+            routeCoordinates: routeCoords
+        )
+    }
+
+    /// Maps Strava `sport_type` / `type` strings into TriFlow's `TrainingDiscipline` and indoor/outdoor flag.
+    public nonisolated static func mapSportType(
+        _ raw: String,
+        trainerFlag: Bool,
+        hasGPSStart: Bool
+    ) -> (TrainingDiscipline, Bool) {
+        let key = raw.lowercased()
+        switch key {
+        case "virtualride":
+            return (.cycling, true)
+        case "ride", "gravelride", "mountainbikeride", "ebikeride", "emountainbikeride", "handcycle", "velomobile":
+            return (.cycling, trainerFlag)
+        case "virtualrun":
+            return (.running, true)
+        case "run", "trailrun":
+            return (.running, trainerFlag)
+        case "swim":
+            return (.swimming, trainerFlag || !hasGPSStart)
+        case "weighttraining", "crossfit", "workout":
+            return (.lifting, true)
+        case "walk":
+            return (.walking, trainerFlag)
+        case "hike":
+            return (.hiking, false)
+        case "yoga":
+            return (.mobility, true)
+        case "pilates":
+            return (.pilates, true)
+        default:
+            if key.contains("ride") || key.contains("cycl") || key.contains("bike") {
+                return (.cycling, trainerFlag || key.contains("virtual"))
+            }
+            if key.contains("run") {
+                return (.running, trainerFlag || key.contains("virtual"))
+            }
+            if key.contains("swim") {
+                return (.swimming, trainerFlag || !hasGPSStart)
+            }
+            if key.contains("walk") {
+                return (.walking, trainerFlag)
+            }
+            if key.contains("hike") {
+                return (.hiking, false)
+            }
+            return (.other, trainerFlag || !hasGPSStart)
+        }
+    }
+
+    /// Deterministic UUID derived from Strava's 64-bit activity ID so repeated imports never duplicate rows.
+    public nonisolated static func stableUUID(forActivityID id: Int64) -> UUID {
+        let hex = String(format: "%012llX", UInt64(bitPattern: id) & 0x0000_FFFF_FFFF_FFFF)
+        return UUID(uuidString: "57415641-0000-4000-8000-\(hex)") ?? UUID()
     }
 
     /// Uploads a completed `RideRecord` as a binary `.fit` file to Strava API v3.
@@ -213,7 +487,7 @@ public final class StravaSyncService: NSObject, ObservableObject {
 
     // MARK: - Token Management
 
-    private func exchangeAuthorizationCode(_ code: String) async throws {
+    private func exchangeAuthorizationCode(_ code: String, grantedScope: String) async throws {
         var req = URLRequest(url: URL(string: "https://www.strava.com/oauth/token")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -231,7 +505,7 @@ public final class StravaSyncService: NSObject, ObservableObject {
         }
 
         let tokenResp = try JSONDecoder().decode(StravaTokenResponse.self, from: data)
-        storeTokens(tokenResp)
+        storeTokens(tokenResp, grantedScope: grantedScope)
     }
 
     private func validAccessToken() async throws -> String {
@@ -264,14 +538,18 @@ public final class StravaSyncService: NSObject, ObservableObject {
         }
 
         let tokenResp = try JSONDecoder().decode(StravaTokenResponse.self, from: data)
-        storeTokens(tokenResp)
+        storeTokens(tokenResp, grantedScope: nil)
         return tokenResp.access_token
     }
 
-    private func storeTokens(_ resp: StravaTokenResponse) {
+    private func storeTokens(_ resp: StravaTokenResponse, grantedScope: String?) {
         KeychainStore.save(resp.access_token, forKey: Keys.accessToken)
         KeychainStore.save(resp.refresh_token, forKey: Keys.refreshToken)
         KeychainStore.save(String(resp.expires_at), forKey: Keys.expiresAt)
+        if let grantedScope, !grantedScope.isEmpty {
+            KeychainStore.save(grantedScope, forKey: Keys.grantedScope)
+            hasActivityReadScope = grantedScope.contains("activity:read")
+        }
         if let athlete = resp.athlete {
             let fullName = [athlete.firstname, athlete.lastname].compactMap { $0 }.joined(separator: " ")
             if !fullName.isEmpty {
@@ -317,4 +595,38 @@ private struct StravaUploadResponse: Decodable {
     let status: String?
     let error: String?
     let activity_id: Int64?
+}
+
+private struct StravaSummaryActivity: Decodable {
+    let id: Int64
+    let name: String
+    let type: String?
+    let sport_type: String?
+    let start_date: String
+    let moving_time: Int?
+    let elapsed_time: Int?
+    let distance: Double?
+    let trainer: Bool?
+    let average_watts: Double?
+    let weighted_average_watts: Double?
+    let average_heartrate: Double?
+    let kilojoules: Double?
+    let calories: Double?
+    let perceived_exertion: Double?
+    let start_latlng: [Double]?
+}
+
+private struct StravaStreamSet: Decodable {
+    struct DoubleStream: Decodable {
+        let data: [Double]
+    }
+    struct LatLngStream: Decodable {
+        let data: [[Double]]
+    }
+    let time: DoubleStream?
+    let heartrate: DoubleStream?
+    let watts: DoubleStream?
+    let velocity_smooth: DoubleStream?
+    let altitude: DoubleStream?
+    let latlng: LatLngStream?
 }

@@ -431,6 +431,8 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
     public var autoSyncHealthKit: Bool
     /// Auto-upload finished rides to Strava when connected.
     public var autoSyncStrava: Bool
+    /// Auto-import workouts from Strava when connected.
+    public var autoImportStrava: Bool
     /// Opt-in trainer simulation toggle (only honored in Debug/TestFlight builds; ALWAYS ignored in App Store Release builds).
     public var allowSimulatedTrainer: Bool
     /// Synthesized 3-2-1-GO interval countdown and virtual gear-shift audio cues (mixes cleanly with Spotify).
@@ -552,6 +554,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         weeklyTargets: WeeklyTrainingTargets = WeeklyTrainingTargets(),
         autoSyncHealthKit: Bool = true,
         autoSyncStrava: Bool = false,
+        autoImportStrava: Bool = true,
         allowSimulatedTrainer: Bool = false,
         rideAudioCuesEnabled: Bool = true,
         spokenTextCuesEnabled: Bool = true,
@@ -596,6 +599,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.weeklyTargets = weeklyTargets
         self.autoSyncHealthKit = autoSyncHealthKit
         self.autoSyncStrava = autoSyncStrava
+        self.autoImportStrava = autoImportStrava
         self.allowSimulatedTrainer = allowSimulatedTrainer
         self.rideAudioCuesEnabled = rideAudioCuesEnabled
         self.spokenTextCuesEnabled = spokenTextCuesEnabled
@@ -649,6 +653,7 @@ public struct AthleteSettings: Codable, Equatable, Sendable {
         self.weeklyTargets = try c.decodeIfPresent(WeeklyTrainingTargets.self, forKey: .weeklyTargets) ?? defaults.weeklyTargets
         self.autoSyncHealthKit = try c.decodeIfPresent(Bool.self, forKey: .autoSyncHealthKit) ?? defaults.autoSyncHealthKit
         self.autoSyncStrava = try c.decodeIfPresent(Bool.self, forKey: .autoSyncStrava) ?? defaults.autoSyncStrava
+        self.autoImportStrava = try c.decodeIfPresent(Bool.self, forKey: .autoImportStrava) ?? defaults.autoImportStrava
         self.allowSimulatedTrainer = try c.decodeIfPresent(Bool.self, forKey: .allowSimulatedTrainer) ?? defaults.allowSimulatedTrainer
         self.rideAudioCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .rideAudioCuesEnabled) ?? defaults.rideAudioCuesEnabled
         self.spokenTextCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .spokenTextCuesEnabled) ?? defaults.spokenTextCuesEnabled

@@ -203,6 +203,8 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
     public var source: String
     public var isIndoor: Bool?
     public var weather: WorkoutWeatherInfo?
+    /// Optional Strava activity ID for loading on-demand time-series streams (HR, power, pace, GPS route).
+    public var stravaActivityID: Int64?
 
     public init(
         id: UUID = UUID(),
@@ -218,7 +220,8 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         notes: String = "",
         source: String = "TriFlow",
         isIndoor: Bool? = nil,
-        weather: WorkoutWeatherInfo? = nil
+        weather: WorkoutWeatherInfo? = nil,
+        stravaActivityID: Int64? = nil
     ) {
         self.id = id
         self.discipline = discipline
@@ -234,6 +237,7 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         self.source = source
         self.isIndoor = isIndoor
         self.weather = weather
+        self.stravaActivityID = stravaActivityID
     }
 
     /// Context-aware Indoor / Outdoor label (e.g. "Treadmill", "Pool", "Indoor", "Open Water", "Outdoor").
@@ -346,6 +350,9 @@ public struct MultiSportSession: Codable, Identifiable, Equatable, Sendable {
         }
         if merged.weather == nil {
             merged.weather = secondary.weather
+        }
+        if merged.stravaActivityID == nil {
+            merged.stravaActivityID = secondary.stravaActivityID
         }
         if merged.notes.isEmpty && !secondary.notes.isEmpty {
             merged.notes = secondary.notes

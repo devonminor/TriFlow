@@ -226,7 +226,7 @@ public final class TriFlowCloudSyncService: ObservableObject {
             ]
         ]
 
-        let deduped = MultiSportSession.deduplicated(store.healthWorkouts + store.manualSessions)
+        let deduped = MultiSportSession.deduplicated(store.healthWorkouts + store.stravaWorkouts + store.manualSessions)
         let recentActivities: [[String: Any]] = deduped.prefix(80).map { a in
             var dict: [String: Any] = [
                 "id": a.id.uuidString,

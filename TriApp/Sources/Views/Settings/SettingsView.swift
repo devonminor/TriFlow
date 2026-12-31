@@ -183,6 +183,7 @@ public struct SettingsView: View {
             }
 
             Section("Strava Direct Sync (API v3)") {
+                Toggle("Auto-Import Workouts from Strava", isOn: $store.settings.autoImportStrava)
                 Toggle("Auto-Upload Rides to Strava", isOn: $store.settings.autoSyncStrava)
                 TextField("Strava Client ID", text: $stravaClientID)
                 SecureField("Strava Client Secret", text: $stravaClientSecret)
@@ -192,7 +193,10 @@ public struct SettingsView: View {
                         Task {
                             do {
                                 try await strava.authorize()
-                                stravaMessage = "Connected as \(strava.connectedAthleteName ?? "Athlete")"
+                                let count = await store.importWorkoutsFromStrava(days: 60, silent: true)
+                                stravaMessage = count > 0
+                                    ? "Connected as \(strava.connectedAthleteName ?? "Athlete") • Imported \(count) workout\(count == 1 ? "" : "s")"
+                                    : "Connected as \(strava.connectedAthleteName ?? "Athlete")"
                             } catch {
                                 stravaMessage = error.localizedDescription
                             }
@@ -203,8 +207,40 @@ public struct SettingsView: View {
                     if strava.isConnected {
                         Button("Disconnect", role: .destructive) {
                             strava.disconnect()
+                            store.stravaWorkouts = []
                             stravaMessage = "Disconnected from Strava."
                         }
+                    }
+                }
+                if strava.isConnected {
+                    Button {
+                        Task {
+                            let count = await store.importWorkoutsFromStrava(days: 60, silent: false)
+                            if let status = strava.lastStatusMessage {
+                                stravaMessage = status
+                            } else if count > 0 {
+                                stravaMessage = "Imported \(count) workout\(count == 1 ? "" : "s") from Strava."
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Label("Import Workouts from Strava (Last 60 Days)", systemImage: "arrow.down.circle.fill")
+                            Spacer()
+                            if strava.isImporting {
+                                ProgressView()
+                            } else if !store.stravaWorkouts.isEmpty {
+                                Text("\(store.stravaWorkouts.count) synced")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(strava.isImporting)
+
+                    if !strava.hasActivityReadScope {
+                        Text("Previously connected with upload-only access. Tap \"Reconnect Strava\" once to grant activity read permission for importing workouts.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
                 }
                 if let name = strava.connectedAthleteName, strava.isConnected {
@@ -212,12 +248,17 @@ public struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.green)
                 }
+                if let lastSync = store.lastStravaImportDate, strava.isConnected {
+                    Text("Last Strava import: \(lastSync.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 if let stravaMessage {
                     Text(stravaMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("Create a free personal Strava API app at strava.com/settings/api with Authorization Callback Domain set to `strava-callback` (redirect `triflow://strava-callback`).")
+                Text("Create a free personal Strava API app at strava.com/settings/api with Authorization Callback Domain set to `strava-callback` (redirect `triflow://strava-callback`). Imported workouts automatically deduplicate with Apple Health & KICKR rides.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

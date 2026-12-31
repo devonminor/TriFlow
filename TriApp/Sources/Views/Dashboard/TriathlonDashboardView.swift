@@ -39,7 +39,7 @@ public struct TriathlonDashboardView: View {
     private var units: UnitSystem { store.settings.unitSystem }
 
     private var allSessions: [MultiSportSession] {
-        var combined: [MultiSportSession] = store.healthWorkouts + store.manualSessions
+        var combined: [MultiSportSession] = store.healthWorkouts + store.stravaWorkouts + store.manualSessions
         let existingIDs = Set(combined.map(\.id))
 
         for ride in savedRides {
@@ -171,7 +171,7 @@ public struct TriathlonDashboardView: View {
                     if isRefreshingHealth {
                         ProgressView()
                     } else {
-                        Label("Sync Health", systemImage: "arrow.triangle.2.circlepath")
+                        Label("Sync Workouts", systemImage: "arrow.triangle.2.circlepath")
                     }
                 }
             }
@@ -1087,13 +1087,17 @@ public struct TriathlonDashboardView: View {
     }
 
     private func refreshAppleHealth() async {
-        guard store.healthKitService.isAvailableOnThisDevice else { return }
         isRefreshingHealth = true
         defer { isRefreshingHealth = false }
-        if let workouts = try? await store.healthKitService.fetchRecentMultiSportWorkouts(days: 45, limit: 100) {
-            store.healthWorkouts = workouts
+        if store.healthKitService.isAvailableOnThisDevice {
+            if let workouts = try? await store.healthKitService.fetchRecentMultiSportWorkouts(days: 45, limit: 100) {
+                store.healthWorkouts = workouts
+            }
+            await store.syncWeightHistoryFromAppleHealth(silent: true)
         }
-        await store.syncWeightHistoryFromAppleHealth(silent: true)
+        if store.stravaService.isConnected && store.settings.autoImportStrava {
+            _ = await store.importWorkoutsFromStrava(days: 60, silent: true)
+        }
     }
 }
 
@@ -1435,8 +1439,26 @@ private struct MultiSportActivityDetailSheet: View {
                 isLoadingTelemetry = true
                 if let seeded = store.visualCaptureTelemetry {
                     telemetry = seeded
+                } else if session.source == "Strava", let stravaID = session.stravaActivityID, store.stravaService.isConnected {
+                    telemetry = await store.stravaService.fetchActivityTelemetryDetail(activityID: stravaID)
                 } else {
-                    telemetry = await store.healthKitService.fetchWorkoutTelemetryDetail(for: session)
+                    var hkTelemetry = await store.healthKitService.fetchWorkoutTelemetryDetail(for: session)
+                    if let stravaID = session.stravaActivityID, store.stravaService.isConnected {
+                        let needsFallback = hkTelemetry.heartRatePoints.isEmpty
+                            && hkTelemetry.powerPoints.isEmpty
+                            && hkTelemetry.speedPoints.isEmpty
+                            && hkTelemetry.routeCoordinates.isEmpty
+                        if needsFallback {
+                            hkTelemetry = await store.stravaService.fetchActivityTelemetryDetail(activityID: stravaID)
+                        } else if hkTelemetry.routeCoordinates.isEmpty || hkTelemetry.powerPoints.isEmpty {
+                            let stravaTelemetry = await store.stravaService.fetchActivityTelemetryDetail(activityID: stravaID)
+                            if hkTelemetry.routeCoordinates.isEmpty { hkTelemetry.routeCoordinates = stravaTelemetry.routeCoordinates }
+                            if hkTelemetry.powerPoints.isEmpty { hkTelemetry.powerPoints = stravaTelemetry.powerPoints }
+                            if hkTelemetry.heartRatePoints.isEmpty { hkTelemetry.heartRatePoints = stravaTelemetry.heartRatePoints }
+                            if hkTelemetry.speedPoints.isEmpty { hkTelemetry.speedPoints = stravaTelemetry.speedPoints }
+                        }
+                    }
+                    telemetry = hkTelemetry
                 }
                 if let firstTab = availableTabs.first {
                     selectedChartTab = firstTab

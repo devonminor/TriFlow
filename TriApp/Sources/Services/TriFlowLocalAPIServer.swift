@@ -488,7 +488,7 @@ public final class TriFlowLocalAPIServer: ObservableObject {
 
     private func buildWorkoutsPayload(store: TriFlowStore, limit: Int) -> [String: Any] {
         let iso = ISO8601DateFormatter()
-        let sessions = MultiSportSession.deduplicated(store.healthWorkouts + store.manualSessions)
+        let sessions = MultiSportSession.deduplicated(store.healthWorkouts + store.stravaWorkouts + store.manualSessions)
         let list: [[String: Any]] = sessions.prefix(limit).map { s in
             var dict: [String: Any] = [
                 "id": s.id.uuidString,

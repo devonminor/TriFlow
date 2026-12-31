@@ -15,6 +15,7 @@ import AppKit
 @MainActor
 public final class TriFlowStore: ObservableObject {
     private static let settingsKey = "com.triflow.athlete_settings_v1"
+    private static let stravaWorkoutsKey = "com.triflow.strava_workouts_v1"
     private static let dayStatusesKey = "com.triflow.calendar_day_statuses_v1"
     private static let scheduledWorkoutsKey = "com.triflow.scheduled_workouts_v1"
     private static let scheduledRacesKey = "com.triflow.scheduled_races_v1"
@@ -68,6 +69,14 @@ public final class TriFlowStore: ObservableObject {
             publishWidgetSnapshot()
         }
     }
+    @Published public var stravaWorkouts: [MultiSportSession] = [] {
+        didSet {
+            saveStravaWorkouts()
+            scheduleCloudSync(forceLocalCalendar: false)
+            publishWidgetSnapshot()
+        }
+    }
+    @Published public var lastStravaImportDate: Date?
     @Published public var manualSessions: [MultiSportSession] = [] {
         didSet { publishWidgetSnapshot() }
     }
@@ -205,6 +214,10 @@ public final class TriFlowStore: ObservableObject {
         self.localAPIServer = TriFlowLocalAPIServer()
         self.cloudSync = TriFlowCloudSyncService()
 
+        if let stravaData = UserDefaults.standard.data(forKey: Self.stravaWorkoutsKey),
+           let decodedStrava = try? JSONDecoder().decode([MultiSportSession].self, from: stravaData) {
+            self.stravaWorkouts = decodedStrava
+        }
         if let statusData = UserDefaults.standard.data(forKey: Self.dayStatusesKey),
            let decodedStatuses = try? JSONDecoder().decode([String: CalendarDayStatus].self, from: statusData) {
             self.calendarDayStatuses = decodedStatuses
@@ -644,8 +657,50 @@ public final class TriFlowStore: ObservableObject {
         showToast("Logged weight entry")
     }
 
+    // MARK: - Strava Workout Import
+
+    @discardableResult
+    public func importWorkoutsFromStrava(days: Int = 60, silent: Bool = false) async -> Int {
+        guard stravaService.isConnected else {
+            if !silent {
+                showToast("Connect Strava in Settings first.")
+            }
+            return 0
+        }
+        do {
+            let fetched = try await stravaService.fetchRecentActivities(days: days)
+            // Merge freshly fetched activities with any older cached Strava activities by ID
+            var byID: [UUID: MultiSportSession] = Dictionary(uniqueKeysWithValues: stravaWorkouts.map { ($0.id, $0) })
+            for session in fetched {
+                byID[session.id] = session
+            }
+            let merged = byID.values.sorted { $0.startDate > $1.startDate }
+            stravaWorkouts = Array(merged.prefix(250))
+            lastStravaImportDate = Date()
+            if !silent {
+                if fetched.isEmpty {
+                    showToast("No Strava workouts found in the last \(days) days")
+                } else {
+                    showToast("Imported \(fetched.count) workout\(fetched.count == 1 ? "" : "s") from Strava")
+                }
+            }
+            return fetched.count
+        } catch {
+            if !silent {
+                showToast(error.localizedDescription)
+            }
+            return 0
+        }
+    }
+
+    private func saveStravaWorkouts() {
+        if let data = try? JSONEncoder().encode(stravaWorkouts) {
+            UserDefaults.standard.set(data, forKey: Self.stravaWorkoutsKey)
+        }
+    }
+
     public func publishWidgetSnapshot() {
-        let allCompleted = healthWorkouts + manualSessions + latestSavedRideSessions
+        let allCompleted = healthWorkouts + stravaWorkouts + manualSessions + latestSavedRideSessions
         WidgetSnapshotBridge.shared.publishSnapshot(
             settings: settings,
             completedSessions: allCompleted,

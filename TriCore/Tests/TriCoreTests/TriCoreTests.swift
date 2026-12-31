@@ -888,6 +888,126 @@ final class TriCoreTests: XCTestCase {
         let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: encoded)
         XCTAssertEqual(decoded, snap)
     }
+
+    func testStravaWorkoutImportDecodingAndStreams() throws {
+        let activitiesJSON = """
+        [
+          {
+            "id": 12345678901,
+            "name": "Prospect Park Tempo",
+            "type": "Run",
+            "sport_type": "Run",
+            "start_date": "2026-12-28T13:00:00Z",
+            "moving_time": 2400,
+            "elapsed_time": 2460,
+            "distance": 8046.7,
+            "trainer": false,
+            "average_heartrate": 162.4,
+            "calories": 580,
+            "perceived_exertion": 7.0,
+            "start_latlng": [40.6602, -73.9690]
+          },
+          {
+            "id": 12345678902,
+            "name": "Zwift Sweet Spot",
+            "type": "Ride",
+            "sport_type": "VirtualRide",
+            "start_date": "2026-12-27T15:00:00Z",
+            "moving_time": 3600,
+            "elapsed_time": 3600,
+            "distance": 32500.0,
+            "trainer": true,
+            "average_watts": 215.3,
+            "average_heartrate": 148.0,
+            "kilojoules": 775.0,
+            "start_latlng": []
+          },
+          {
+            "id": 12345678903,
+            "name": "YMCA Lap Swim",
+            "type": "Swim",
+            "sport_type": "Swim",
+            "start_date": "2026-12-26T12:00:00Z",
+            "moving_time": 1800,
+            "distance": 1500.0,
+            "trainer": false,
+            "start_latlng": []
+          },
+          {
+            "id": 12345678904,
+            "name": "Core & Mobility",
+            "type": "Yoga",
+            "sport_type": "Yoga",
+            "start_date": "2026-12-25T18:00:00Z",
+            "moving_time": 1500,
+            "trainer": true
+          }
+        ]
+        """
+        let sessions = try StravaSyncService.decodeActivities(from: Data(activitiesJSON.utf8))
+        XCTAssertEqual(sessions.count, 4)
+
+        let run = sessions[0]
+        XCTAssertEqual(run.discipline, .running)
+        XCTAssertEqual(run.title, "Prospect Park Tempo")
+        XCTAssertEqual(run.source, "Strava")
+        XCTAssertEqual(run.isIndoor, false)
+        XCTAssertEqual(run.averageHeartRateBPM, 162)
+        XCTAssertEqual(run.effortScore, 7)
+        XCTAssertEqual(run.stravaActivityID, 12345678901)
+        XCTAssertEqual(run.id, StravaSyncService.stableUUID(forActivityID: 12345678901))
+
+        let ride = sessions[1]
+        XCTAssertEqual(ride.discipline, .cycling)
+        XCTAssertEqual(ride.isIndoor, true)
+        XCTAssertEqual(ride.averagePowerWatts, 215)
+        XCTAssertEqual(ride.activeCalories, 775.0)
+
+        let swim = sessions[2]
+        XCTAssertEqual(swim.discipline, .swimming)
+        XCTAssertEqual(swim.isIndoor, true) // No GPS start -> pool swim
+
+        let yoga = sessions[3]
+        XCTAssertEqual(yoga.discipline, .mobility)
+        XCTAssertEqual(yoga.isIndoor, true)
+
+        // Verify deduplication with overlapping Apple Health run preserves stravaActivityID & merges metrics
+        let healthDup = MultiSportSession(
+            discipline: .running,
+            title: "Outdoor Run",
+            startDate: run.startDate.addingTimeInterval(30),
+            durationSeconds: 2410,
+            distanceMeters: 8050,
+            activeCalories: 590,
+            averageHeartRateBPM: 163,
+            source: "Apple Health",
+            isIndoor: false
+        )
+        let merged = MultiSportSession.deduplicated([healthDup, run])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].stravaActivityID, 12345678901)
+        XCTAssertTrue(merged[0].source.contains("Strava"))
+        XCTAssertTrue(merged[0].source.contains("Apple Health"))
+
+        // Verify Strava streams decoding
+        let streamsJSON = """
+        {
+          "time": { "data": [0, 60, 120, 180] },
+          "heartrate": { "data": [125, 145, 158, 162] },
+          "watts": { "data": [180, 210, 225, 220] },
+          "velocity_smooth": { "data": [3.1, 3.4, 3.6, 3.5] },
+          "altitude": { "data": [20.0, 24.5, 29.0, 26.0] },
+          "latlng": { "data": [[40.6602, -73.9690], [40.6612, -73.9680], [40.6625, -73.9675], [40.6635, -73.9668]] }
+        }
+        """
+        let telemetry = StravaSyncService.decodeTelemetryStreams(from: Data(streamsJSON.utf8))
+        XCTAssertEqual(telemetry.heartRatePoints.count, 4)
+        XCTAssertEqual(telemetry.powerPoints.count, 4)
+        XCTAssertEqual(telemetry.speedPoints.count, 4)
+        XCTAssertEqual(telemetry.routeCoordinates.count, 4)
+        XCTAssertEqual(telemetry.heartRatePoints.last?.elapsedMinutes, 3.0)
+        XCTAssertEqual(telemetry.routeCoordinates.first?.latitude, 40.6602)
+    }
 }
 
 

@@ -739,7 +739,10 @@ public struct OnboardingFlowView: View {
         do {
             try await store.stravaService.authorize()
             autoSyncStrava = true
-            stravaStatus = "Connected as \(store.stravaService.connectedAthleteName ?? "Athlete")!"
+            let count = await store.importWorkoutsFromStrava(days: 60, silent: true)
+            stravaStatus = count > 0
+                ? "Connected as \(store.stravaService.connectedAthleteName ?? "Athlete") • Imported \(count) workouts!"
+                : "Connected as \(store.stravaService.connectedAthleteName ?? "Athlete")!"
         } catch {
             stravaStatus = error.localizedDescription
         }
